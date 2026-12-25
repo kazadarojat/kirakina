@@ -1,0 +1,26 @@
+{
+  "name": "kirakina",
+  "productName": "KiraKina",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KiraKina: 3D Character Studio. Live tracking avatar 3D (VRM, FBX, GLB) dengan kamera virtual",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.mjs",
+    "package": "npm run build && node scripts/package.mjs"
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "@pixiv/three-vrm": "^3.7.0",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
+  }
+}

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'">
+<title>KiraKina: 3D Character Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <div id="frame"><canvas id="view"></canvas></div>
+  <div id="welcome">
+    <p class="brand"><b>KiraKina</b> 3D Character Studio</p>
+    <h1>Pilih karakter 3D untuk mulai</h1>
+    <p>Buka berkas <b>.vrm</b>, <b>.vroid</b>, <b>.fbx</b>, <b>.glb</b>, <b>.gltf</b>, atau <b>.zip</b> yang berisi salah satunya. Bisa juga diseret ke sini.</p>
+    <button class="primary" data-act="open">Buka karakter</button>
+  </div>
+  <div id="loading" hidden>Memuat karakter…</div>
+  <div id="pip" hidden><video id="video" muted playsinline></video><canvas id="overlay"></canvas></div>
+  <div id="toast" role="status" aria-live="polite" hidden><span></span><button id="toastAction" hidden></button></div>
+</main>
+
+<aside>
+  <section>
+    <h2>Karakter</h2>
+    <div class="row"><button data-act="open" class="grow">Buka karakter</button><button id="bonesBtn" hidden>Peta tulang</button></div>
+    <p id="modelInfo" class="hint">Belum ada karakter.</p>
+    <label id="recentRow" hidden>Terakhir dibuka <select id="recent"></select></label>
+  </section>
+
+  <section>
+    <h2>Pelacakan</h2>
+    <label>Kamera <select id="camera"></select></label>
+    <p id="trackInfo" class="hint">Kamera belum aktif.</p>
+    <label class="check"><input type="checkbox" id="mirror"> Gerak seperti cermin</label>
+    <label class="check"><input type="checkbox" id="pose"> Lacak badan dan lengan</label>
+    <label class="check"><input type="checkbox" id="hands"> Lacak jari tangan</label>
+    <label class="check"><input type="checkbox" id="legs"> Lacak pinggul, kaki, dan telapak</label>
+    <label class="check"><input type="checkbox" id="move"> Ikuti langkah dan lompatan</label>
+    <label class="check"><input type="checkbox" id="solid"> Cegah tangan menembus badan</label>
+    <label class="check"><input type="checkbox" id="pip-on"> Tampilkan pratinjau kamera</label>
+    <label>Kualitas pelacakan badan <select id="poseModel"><option value="lite">Ringan</option><option value="full">Akurat</option></select></label>
+    <label class="range">Kehalusan gerak <input type="range" id="smoothing" min="0" max="1" step="0.05"></label>
+    <label class="range">Peredam getaran <input type="range" id="steady" min="0" max="1" step="0.05"></label>
+    <label class="range">Tekukan jari <input type="range" id="fingerGain" min="0.6" max="1.6" step="0.05"></label>
+    <label class="range">Kekuatan gerak kepala <input type="range" id="headGain" min="0.5" max="1.6" step="0.05"></label>
+  </section>
+
+  <section>
+    <h2>Wajah</h2>
+    <label>Gerak mulut dari <select id="mouthSource"><option value="camera">Kamera</option><option value="mic">Mikrofon</option><option value="both">Kamera dan mikrofon</option></select></label>
+    <label>Mikrofon <select id="mic"></select></label>
+    <label class="range">Bukaan mulut <input type="range" id="mouthGain" min="0.4" max="2.5" step="0.05"></label>
+    <label class="range">Kepekaan kedip <input type="range" id="blinkGain" min="0.5" max="2" step="0.05"></label>
+    <label class="range">Gerak alis <input type="range" id="browGain" min="0" max="2" step="0.05"></label>
+    <label class="range">Kekuatan senyum <input type="range" id="smileGain" min="0" max="2" step="0.05"></label>
+    <label class="check"><input type="checkbox" id="linkBlink"> Kedua mata berkedip bersamaan</label>
+    <label class="check"><input type="checkbox" id="autoSmile"> Senyum memicu ekspresi senang</label>
+    <div id="emotions" class="chips" aria-label="Ekspresi"></div>
+  </section>
+
+  <section>
+    <h2>Napas</h2>
+    <label class="check"><input type="checkbox" id="breath"> Bernapas otomatis</label>
+    <label class="range"><span id="breathRateText">Kecepatan napas</span> <input type="range" id="breathRate" min="6" max="40" step="1"></label>
+    <label class="range">Kedalaman napas <input type="range" id="breathDepth" min="0.3" max="2.5" step="0.1"></label>
+  </section>
+
+  <section>
+    <h2>Tampilan</h2>
+    <div class="row" id="shots"><button data-shot="face">Wajah</button><button data-shot="half">Setengah badan</button><button data-shot="full">Seluruh badan</button></div>
+    <label>Latar <select id="bg"><option value="color">Warna</option><option value="green">Layar hijau</option><option value="transparent">Transparan</option><option value="image">Gambar</option></select></label>
+    <label id="bgColorRow">Warna latar <input type="color" id="bgColor"></label>
+    <button id="bgImageBtn" hidden>Pilih gambar latar</button>
+    <label class="range">Cahaya <input type="range" id="light" min="0.2" max="2" step="0.05"></label>
+    <label class="range">Arah cahaya <input type="range" id="lightAngle" min="-90" max="90" step="5"></label>
+  </section>
+
+  <section>
+    <h2>Keluaran</h2>
+    <label>Resolusi <select id="resolution"><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="720x1280">720 × 1280 (vertikal)</option><option value="1080x1920">1080 × 1920 (vertikal)</option></select></label>
+    <label>Kecepatan <select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+    <p id="vcamInfo" class="hint"></p>
+  </section>
+</aside>
+
+<footer>
+  <button id="camBtn">Nyalakan kamera</button>
+  <button id="calBtn" disabled title="Lihat lurus ke layar lalu klik (C)">Kalibrasi</button>
+  <span id="stats"></span>
+  <button id="photoBtn">Foto</button>
+  <button id="vcamBtn">Mulai kamera virtual</button>
+  <button id="recBtn" class="rec">Rekam</button>
+</footer>
+
+<dialog id="bonesDlg">
+  <h2>Peta tulang</h2>
+  <p>Tulang ditebak dari namanya. Betulkan yang keliru atau kosong, lalu terapkan.</p>
+  <div id="bonesList"></div>
+  <div class="row end"><button id="bonesReset">Kembalikan tebakan awal</button><button id="bonesCancel">Batal</button><button id="bonesApply" class="primary" autofocus>Terapkan</button></div>
+</dialog>
+
+<dialog id="vroidDlg">
+  <h2>Karakter dari VRoid Studio</h2>
+  <div class="vroid"><img id="vroidThumb" alt="Gambar proyek VRoid" hidden>
+  <p>Berkas <b>.vroid</b> hanya menyimpan setelan karakter; bentuk badannya ada di VRoid Studio. Jadi yang dipakai di sini adalah hasil ekspor VRM-nya. Cukup sekali: setelah itu berkas .vroid ini langsung membuka VRM tersebut.</p></div>
+  <div id="vroidFound"><h3>Pilih VRM milik karakter ini</h3><div id="vroidList" class="options"></div></div>
+  <h3>Belum pernah diekspor?</h3>
+  <ol>
+    <li>Buka proyek di VRoid Studio.</li>
+    <li>Klik ikon ekspor di kanan atas, lalu pilih <b>Export as VRM</b>.</li>
+    <li>Simpan di folder yang sama, Documents, Downloads, atau Desktop. Karakter langsung dimuat di sini.</li>
+  </ol>
+  <div class="row end"><button id="vroidClose">Tutup</button><button id="vroidOpen" class="primary">Buka di VRoid Studio</button></div>
+</dialog>
+<dialog id="pickDlg">
+  <h2>Pilih karakter</h2>
+  <p><b id="pickName"></b> berisi beberapa karakter.</p>
+  <div id="pickList" class="options"></div>
+  <div class="row end"><button id="pickClose">Batal</button></div>
+</dialog>
+<script type="module" src="main.js"></script>
+</body>
+</html>
