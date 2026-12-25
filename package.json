@@ -3,6 +3,7 @@
   "productName": "KiraKina",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "KiraKina: 3D Character Studio. Live tracking avatar 3D (VRM, FBX, GLB) dengan kamera virtual",
   "main": "electron/main.cjs",
