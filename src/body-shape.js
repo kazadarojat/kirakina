@@ -115,14 +115,15 @@ export class Part {
 }
 
 /** Kumpulkan titik mesh menurut tulang yang paling memengaruhinya, di koordinat dunia pose istirahat. */
-function collect(root, boneOf) {
+function collect(root, boneOf, loose = new Set()) {
   const out = {};
   const p = new Vector3();
   const owner = new Map();
   const find = (node) => {
     if (!owner.has(node)) {
       let n = node;
-      while (n && !boneOf.has(n)) n = n.parent;
+      while (n && !boneOf.has(n) && !loose.has(n)) n = n.parent;
+      if (loose.has(n)) n = null; // rambut dan rok lentur: tangan boleh menyibaknya
       owner.set(node, n ? { bone: boneOf.get(n), exact: n === node || node.name === n.name || FLESH.test(node.name) } : null);
     }
     return owner.get(node);
@@ -166,7 +167,7 @@ export class BodyShape {
     avatar.root.updateMatrixWorld(true);
     const boneOf = new Map();
     for (const b of avatar.bones) { const n = avatar.skinNode(b); if (n) boneOf.set(n, b); }
-    const mesh = collect(avatar.root, boneOf);
+    const mesh = collect(avatar.root, boneOf, new Set([...avatar.hair?.nodes ?? [], ...avatar.cloth?.nodes ?? []]));
     const at = (b) => avatar.node(b)?.getWorldPosition(V());
     const [hips, head] = [at('hips'), at('head')];
     this.size = hips && head ? hips.distanceTo(head) / 0.55 : 1; // 1 = karakter setinggi sekitar 1,6 m

@@ -1,27 +1,32 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, protocol, screen, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
+const { Readable } = require('node:stream');
 const { keepResponsive } = require('./keep-responsive.cjs');
 
 const ROOT = path.join(__dirname, '..', 'dist');
 const { ARCHIVES, findTextures, openArchive, readFromZip } = require('./archive.cjs');
 
 const MODEL_EXT = ['vrm', 'vroid', 'fbx', 'glb', 'gltf'];
-const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp'];
+const MOTION_EXT = ['vrma', 'fbx', 'glb', 'gltf'];
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'bmp'];
+const VIDEO_EXT = ['mp4', 'webm', 'mov', 'm4v', 'mkv'];
 const OBS_CLSID = '{A3FCE0F5-3493-419F-958A-ABA1250EC20B}';
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
 };
 
 // Avatar harus tetap bergerak ketika jendela tertutup aplikasi lain (OBS, Zoom, game).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,UseEcoQoSForBackgroundProcess');
+app.commandLine.appendSwitch('disable-background-media-suspend'); // latar video
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
 protocol.registerSchemesAsPrivileged([
@@ -60,10 +65,23 @@ function resolveUrl(url) {
   return inside(ROOT, file) ? file : null;
 }
 
+/** Video dikirim per bagian, supaya berkas besar tidak dimuat seluruhnya ke memori dan bisa diulang dari awal. */
+async function serveVideo(file, request) {
+  const { size } = await fsp.stat(file);
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
+  let [start, end] = [0, size - 1];
+  if (m?.[1]) { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); } else if (m?.[2]) start = Math.max(0, size - Number(m[2]));
+  if (start > end) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+  const headers = { 'content-type': MIME[path.extname(file).toLowerCase()], 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), 'cache-control': 'no-store' };
+  if (m) headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), { status: m ? 206 : 200, headers });
+}
+
 async function serve(request) {
   try {
     const file = resolveUrl(request.url);
     if (!file) return new Response('Tidak ditemukan', { status: 404 });
+    if (VIDEO_EXT.includes(path.extname(file).slice(1).toLowerCase())) return await serveVideo(file, request);
     const data = await fsp.readFile(file);
     return new Response(data, {
       headers: {
@@ -196,14 +214,45 @@ const pick = async (name, extensions) => {
   return r.canceled ? null : r.filePaths[0];
 };
 
-ipcMain.handle('model:open', async () => {
-  const f = await pick('Karakter 3D', [...MODEL_EXT, ...ARCHIVES]);
+ipcMain.handle('model:open', async (_e, name) => {
+  const f = await pick(String(name ?? 'Karakter 3D'), [...MODEL_EXT, ...ARCHIVES]);
   return f && describeModel(f);
 });
 ipcMain.handle('model:register', (_e, f) => describeModel(String(f)));
-ipcMain.handle('image:open', async () => {
-  const f = await pick('Gambar', IMAGE_EXT);
+ipcMain.handle('motion:open', async (_e, name) => {
+  const f = await pick(String(name ?? 'Gerakan'), MOTION_EXT);
   return f && share(f);
+});
+ipcMain.handle('motion:register', async (_e, f) => {
+  const file = String(f);
+  if (!MOTION_EXT.includes(path.extname(file).slice(1).toLowerCase())) throw new Error('Format gerakan belum didukung');
+  await fsp.access(file);
+  return share(file);
+});
+ipcMain.handle('backdrop:open', async (_e, name) => {
+  const f = await pick(String(name ?? 'Gambar atau video'), [...IMAGE_EXT, ...VIDEO_EXT]);
+  return f && share(f);
+});
+ipcMain.handle('backdrop:register', async (_e, f) => {
+  const file = String(f);
+  if (![...IMAGE_EXT, ...VIDEO_EXT].includes(path.extname(file).slice(1).toLowerCase())) throw new Error('Format latar belum didukung');
+  await fsp.access(file);
+  return share(file);
+});
+
+/* Pintasan global: hanya kombinasi dengan Ctrl/Alt, atau tombol F, supaya mengetik di aplikasi lain tidak terganggu. */
+const COMBO = /^(?=.*(Ctrl|Alt)\+|F\d|Shift\+F\d)((Ctrl|Alt|Shift)\+)*([A-Z0-9]|F\d{1,2}|num\d|Space|Up|Down|Left|Right|Home|End|PageUp|PageDown|Insert|Delete)$/;
+/** @returns {string[]} aksi yang tombolnya tidak bisa dipasang karena sudah dipakai aplikasi lain */
+ipcMain.handle('keys:set', (_e, keys) => {
+  globalShortcut.unregisterAll();
+  const failed = [];
+  for (const [id, combo] of Object.entries(keys ?? {})) {
+    if (!combo) continue;
+    let ok = false;
+    try { ok = COMBO.test(combo) && globalShortcut.register(combo, () => mainWindow?.webContents.send('keys:fired', id)); } catch { /* nama tombol tidak dikenal */ }
+    if (!ok) failed.push(id);
+  }
+  return failed;
 });
 ipcMain.handle('vroid:open', async (_e, f) => {
   if (path.extname(String(f)).toLowerCase() !== '.vroid') return 'Bukan berkas VRoid';
@@ -249,6 +298,15 @@ ipcMain.handle('image:save', async (_e, bytes) => {
   return file;
 });
 ipcMain.on('window:reload', (e) => { if (e.sender === mainWindow?.webContents) mainWindow.webContents.reload(); });
+/** Layar utama untuk lampu yang mengikuti warna layar. */
+ipcMain.handle('screen:source', async () => {
+  const list = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  const id = String(screen.getPrimaryDisplay().id);
+  const s = list.find((x) => x.display_id === id) ?? list[0];
+  if (!s) throw new Error('Layar tidak ditemukan');
+  return s.id;
+});
+ipcMain.on('ui:scheme', (_e, scheme) => { nativeTheme.themeSource = scheme === 'light' ? 'light' : 'dark'; }); // warna bilah judul
 ipcMain.handle('file:reveal', (_e, f) => shell.showItemInFolder(String(f)));
 
 /* ---------- Jendela ---------- */
@@ -256,7 +314,7 @@ ipcMain.handle('file:reveal', (_e, f) => shell.showItemInFolder(String(f)));
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1360, height: 840, minWidth: 980, minHeight: 620,
-    backgroundColor: '#15171c', title: 'KiraKina: 3D Character Studio', autoHideMenuBar: true,
+    backgroundColor: '#15171c', title: 'KiraKina: 3D Character Studio', icon: path.join(__dirname, 'icon.ico'), autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -299,7 +357,7 @@ else {
   app.whenReady().then(() => {
     fsp.rm(archiveCache(), { recursive: true, force: true }).catch(() => {}); // sisa sesi lalu
     protocol.handle('app', serve);
-    const allowed = (p) => p === 'media' || p === 'fullscreen';
+    const allowed = (p) => p === 'media' || p === 'fullscreen' || p === 'display-capture';
     session.defaultSession.setPermissionRequestHandler((_w, p, cb) => cb(allowed(p)));
     session.defaultSession.setPermissionCheckHandler((_w, p) => allowed(p));
     createWindow();

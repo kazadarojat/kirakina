@@ -15,7 +15,7 @@ const relative = (parent, q) => parent.clone().invert().multiply(q);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const mid = (a, b) => a.clone().add(b).multiplyScalar(0.5);
 
-const LIMB = {
+export const LIMB = {
   leftArm: { rest: V(1, 0, 0), hinge: V(0, -1, 0) },
   rightArm: { rest: V(-1, 0, 0), hinge: V(0, 1, 0) },
   leg: { rest: V(0, -1, 0), hinge: V(1, 0, 0) },

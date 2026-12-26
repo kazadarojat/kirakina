@@ -1,3 +1,4 @@
+import { faceNormals, lightFrom } from './light-estimate.js';
 import { FaceLandmarker, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { StableCrop, faceTarget, handTarget, pixelsPerMeter } from './crops.js';
 import { faceShare, median, skinShare } from './skin.js';
@@ -10,7 +11,7 @@ const fileset = {
 
 const tasks = { face: null, pose: null, hands: null };
 const delegates = {};
-let config = { pose: false, hands: false, poseModel: 'lite' };
+let config = { pose: false, hands: false, poseModel: 'lite', zoom: false, mask: false };
 let loadedPose = null;
 let lastTs = 0;
 
@@ -37,18 +38,19 @@ async function configure(next) {
       numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
     });
   }
-  if (config.pose && loadedPose !== config.poseModel) {
+  const want = `${config.poseModel}:${config.mask}`;
+  if (config.pose && loadedPose !== want) {
     tasks.pose?.close();
     tasks.pose = null;
-    [tasks.pose, delegates.pose] = await create(PoseLandmarker, `pose_landmarker_${config.poseModel}`, { numPoses: 1 });
-    loadedPose = config.poseModel;
+    [tasks.pose, delegates.pose] = await create(PoseLandmarker, `pose_landmarker_${config.poseModel}`, { numPoses: 1, outputSegmentationMasks: config.mask });
+    loadedPose = want;
   }
   if (config.hands && !tasks.hands) {
     [tasks.hands, delegates.hands] = await create(HandLandmarker, 'hand_landmarker', {
       numHands: 2, minHandDetectionConfidence: 0.4, minTrackingConfidence: 0.4,
     });
   }
-  postMessage({ type: 'ready', delegates: { ...delegates } });
+  postMessage({ type: 'ready', delegates: { ...delegates }, mesh: FaceLandmarker.FACE_LANDMARKS_TESSELATION.flatMap((e) => [e.start, e.end]) });
 }
 
 const xyz = (l) => ({ x: l.x, y: l.y, z: l.z, visibility: l.visibility });
@@ -75,6 +77,26 @@ function drawCrop(g, bitmap, crop, x) {
   g.restore();
 }
 
+/** Wajah dari dekat untuk pratinjau, diambil dari frame yang sama dengan titiknya supaya garisnya pas. */
+const NEAR = 360;
+const nearG = new OffscreenCanvas(NEAR, NEAR).getContext('2d', { alpha: false });
+let nearBox = null;
+function closeUp(bitmap, points) {
+  const { width: W, height: H } = bitmap;
+  const [xs, ys] = [0, 1].map((k) => points.map((p) => p[k] * [W, H][k]));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const goal = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) * 1.25 };
+  const jump = !nearBox || Math.hypot(goal.cx - nearBox.cx, goal.cy - nearBox.cy) > goal.size * 0.5;
+  for (const k in goal) goal[k] = jump ? goal[k] : nearBox[k] + (goal[k] - nearBox[k]) * 0.25;
+  nearBox = goal;
+  const k = NEAR / goal.size;
+  const [x, y] = [goal.cx - goal.size / 2, goal.cy - goal.size / 2];
+  nearG.fillStyle = '#000';
+  nearG.fillRect(0, 0, NEAR, NEAR);
+  nearG.drawImage(bitmap, -x * k, -y * k, W * k, H * k);
+  return { image: nearG.canvas.transferToImageBitmap(), x: x / W, y: y / H, w: goal.size / W, h: goal.size / H };
+}
+
 const FACE_METRICS = (() => {
   const d = (p, a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y, p[a].z - p[b].z);
   return (points, aspect) => {
@@ -98,9 +120,10 @@ function detectFace(bitmap, t, pose) {
   // Potong hanya bila kepala kecil; histeresis mencegah bolak-balik.
   faceCropped = Boolean(target) && target.size < H * (faceCropped ? 0.75 : 0.6);
   let source = bitmap;
+  let c0 = null;
   let map = (p) => [p.x, p.y];
   if (faceCropped) {
-    const c = crops.face.update(target);
+    const c = c0 = crops.face.update(target);
     drawCrop(faceG, bitmap, c, 0);
     source = faceCanvas;
     map = (p) => [(c.x + p.x * c.size) / W, (c.y + p.y * c.size) / H];
@@ -110,13 +133,40 @@ function detectFace(bitmap, t, pose) {
   const points = f.faceLandmarks[0];
   const shapes = {};
   for (const c of f.faceBlendshapes[0]?.categories ?? []) shapes[c.categoryName] = c.score;
+  const all = points.map(map);
   return {
+    light: config.mask ? faceLight(bitmap, t, points, all, faceCropped ? c0.size : W) : null,
     shapes,
+    near: config.zoom ? closeUp(bitmap, all) : null,
     cropped: faceCropped,
     metrics: FACE_METRICS(points, faceCropped ? 1 : W / H),
     matrix: Array.from(f.facialTransformationMatrixes[0].data),
-    points: points.filter((_, i) => i % 4 === 0 || i >= 468).map(map),
+    points: all,
   };
+}
+
+/* Terang kulit wajah dibaca beberapa kali per detik saja, dari salinan kecil. */
+const LIT = 64;
+const litG = new OffscreenCanvas(LIT, LIT).getContext('2d', { willReadFrequently: true });
+let litAt = -Infinity;
+function faceLight(bitmap, t, raw, all, zScale) {
+  if (t - litAt < 250) return null;
+  litAt = t;
+  const { width: W, height: H } = bitmap;
+  const points = all.map(([x, y], i) => [x * W, y * H, raw[i].z * zScale]);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const [w, h] = [Math.max(...xs) - x0, Math.max(...ys) - y0];
+  if (!(w > 24 && h > 24)) return null;
+  litG.clearRect(0, 0, LIT, LIT);
+  litG.drawImage(bitmap, x0, y0, w, h, 0, 0, LIT, LIT);
+  const data = litG.getImageData(0, 0, LIT, LIT).data;
+  const lum = points.map(([x, y]) => {
+    const i = (Math.min(LIT - 1, Math.floor(((y - y0) / h) * LIT)) * LIT + Math.min(LIT - 1, Math.floor(((x - x0) / w) * LIT))) * 4;
+    return (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+  });
+  return lightFrom(faceNormals(points), lum);
 }
 
 /** Kedua tangan digambar berdampingan: petak kiri = pergelangan kiri, petak kanan = pergelangan kanan. */
@@ -212,6 +262,19 @@ function detectSkin(bitmap, t, pose, face, hands) {
   return { back, skin: Object.fromEntries(sides.map(([side], n) => [side, skin.face ? skinShare(patch(n + 2), skin.face, skin.shirt) : null])) };
 }
 
+/** Siluet orang, diperkecil. Ambangnya rendah: lebih baik latar ikut terhapus daripada orangnya tersisa. */
+function shrink(mask) {
+  const src = mask.getAsFloat32Array();
+  const width = Math.min(256, mask.width);
+  const height = Math.round((mask.height * width) / mask.width);
+  const data = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(((y + 0.5) * mask.height) / height) * mask.width;
+    for (let x = 0; x < width; x++) data[y * width + x] = src[row + Math.floor(((x + 0.5) * mask.width) / width)] > 0.15 ? 255 : 0;
+  }
+  return { data, width, height };
+}
+
 function detect(bitmap, ts) {
   const t = Math.max(lastTs + 1, Math.round(ts));
   lastTs = t;
@@ -220,6 +283,7 @@ function detect(bitmap, ts) {
   if (config.pose && tasks.pose) {
     const p = tasks.pose.detectForVideo(bitmap, t);
     if (p.landmarks.length) out.pose = { image: p.landmarks[0].map(xyz), world: p.worldLandmarks[0].map(xyz) };
+    if (out.pose && config.mask && p.segmentationMasks?.[0]) out.mask = shrink(p.segmentationMasks[0]);
     p.close?.();
   }
   const posed = performance.now();
@@ -241,7 +305,10 @@ self.onmessage = ({ data }) => {
       if (data.type === 'config') await configure(data.config);
       else if (data.type === 'frame') {
         try {
-          postMessage(tasks.face ? detect(data.bitmap, data.ts) : { type: 'skip' });
+          const out = tasks.face ? detect(data.bitmap, data.ts) : { type: 'skip' };
+          const give = out.face?.near ? [out.face.near.image] : [];
+          if (out.mask) { out.frame = data.bitmap; give.push(out.mask.data.buffer, data.bitmap); } // latar dibuat dari frame yang sama
+          postMessage(out, give);
         } finally {
           data.bitmap.close();
         }

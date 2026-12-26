@@ -18,6 +18,7 @@ await Promise.all([
   build({ ...common, entryPoints: [path.join(root, 'src/tracking-worker.js')], outfile: out('tracking-worker.js'), format: 'iife' }),
   cp(path.join(root, 'src/index.html'), out('index.html')),
   cp(path.join(root, 'src/style.css'), out('style.css')),
+  cp(path.join(root, 'src/logo.svg'), out('logo.svg')),
   cp(path.join(root, 'public/models'), out('models'), { recursive: true }),
   cp(nm('three/examples/jsm/libs/draco/gltf'), out('draco'), { recursive: true }),
   cp(nm('three/examples/jsm/libs/basis'), out('basis'), { recursive: true }),

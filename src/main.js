@@ -1,32 +1,49 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Backdrop, IMAGES, VIDEOS, cover, extOf } from './backdrop.js';
+import { IdleBlend, idlePose } from './idle.js';
+import { MAX_SCENES, captureScene, freeName, lookOf } from './scenes.js';
+import { ACTIONS, KEY_DEFAULTS, assign, comboLabel, comboOf, mergeKeys } from './shortcuts.js';
+import { GESTURES, GESTURE_DEFAULTS, GestureGate, raisedHand } from './gestures.js';
+import { analyse, stepsFor } from './guide.js';
+import { LANG, LANGS, LOCALE, tr, trError, translate, translatePage } from './i18n.js';
+import { Plate, bodyFit, drawPerson, placeCamera, sizeRatio, toFrame } from './swap.js';
+import { BUILTIN, MotionPlayer, builtinSource, fold } from './motions.js';
+import { MAX_PROPS, PLACES, PROP_ZERO, PropRig, captureAnchors } from './props.js';
 import { AvatarLoader } from './avatar.js';
 import { MAIN_BONES } from './bone-map.js';
-import { mirrorShapes, solveFace } from './face-map.js';
+import { EMOTIONS, mirrorShapes, solveFace } from './face-map.js';
 import { Breather, applyBreath } from './breath.js';
 import { Facing, shoulderYaw } from './facing.js';
 import { EyeTracker } from './eyes.js';
 import { LandmarkFilter, QuatFilter, RecordFilter, settle } from './filters.js';
+import { LIGHT_DEFAULTS, LightRig, PRESETS } from './lighting.js';
 import { Nv12Reader } from './nv12.js';
+import { drawBody, drawFace, drawHand } from './overlay.js';
+import { UI_DEFAULTS, initUi, lightTiles, syncRange } from './ui.js';
 import { PoseSolver, locateBody, mirrorPoints, mirrorPose, mirrorQuat, swapPose, torsoPitch } from './pose-solver.js';
 
 const $ = (id) => document.getElementById(id);
 const kina = window.kina;
+translatePage();
 
 /* ---------- Pengaturan ---------- */
 
 const DEFAULTS = {
-  camera: '', mirror: true, pose: true, hands: true, legs: true, move: true, solid: true, 'pip-on': true, poseModel: 'full',
+  camera: '', mirror: true, pose: true, hands: true, legs: true, move: true, solid: true, 'pip-on': true, faceZoom: true, pipSize: 300, hairTouch: true, hairSoft: 1, clothSway: true, clothSoft: 1, idlePose: 'relax', poseModel: 'full',
   smoothing: 0.45, steady: 0.5, breath: true, breathRate: 14, breathDepth: 1, headGain: 1, mouthSource: 'camera', mic: '', mouthGain: 1, blinkGain: 1, browGain: 1, smileGain: 1, fingerGain: 1, linkBlink: false,
   autoSmile: false, bg: 'color', bgColor: '#3b4a5c', light: 1, lightAngle: 25, resolution: '1280x720', fps: '30',
-  bgImage: '', recent: [], boneMaps: {}, vroidLinks: {}, calibration: null, version: 2,
+  lang: LANG, motionLoop: false, motionHead: true, motions: [], props: [], propsOn: [], gestures: false, gestureMap: GESTURE_DEFAULTS,
+  swapSize: 1, swapY: 0, swapStrict: true, swapLight: true, swapShadow: true,
+  grid: false, bgFiles: [], bgCamera: '', bgMirror: false, scenes: [], globalKeys: true, keys: KEY_DEFAULTS, bgImage: '', recent: [], boneMaps: {}, vroidLinks: {}, calibration: null, version: 2,
+  ...LIGHT_DEFAULTS, ...UI_DEFAULTS,
 };
 const load = () => {
   try {
     const old = JSON.parse(localStorage.getItem('settings') || '{}');
     // Versi 1 belum punya pelacakan seluruh tubuh, dan kalibrasinya belum menyimpan wajah santai.
     if ((old.version ?? 1) < 2) for (const k of ['hands', 'legs', 'poseModel', 'calibration']) delete old[k];
-    return { ...DEFAULTS, ...old, version: 2 };
+    return { ...DEFAULTS, ...old, lang: LANG, keys: mergeKeys(old.keys), gestureMap: { ...GESTURE_DEFAULTS, ...old.gestureMap }, version: 2 };
   } catch { return { ...DEFAULTS }; }
 };
 const S = load();
@@ -35,6 +52,11 @@ const save = () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => localStorage.setItem('settings', JSON.stringify(S)), 200);
 };
+
+const ui = initUi(S, save);
+const paintTiles = lightTiles(PRESETS, $('vlPreset'));
+/** Ganti teks tombol tanpa menghapus ikonnya. */
+const setLabel = (id, text) => { $(id).querySelector('.t').textContent = text; };
 
 let toastTimer = 0;
 function toast(text, { error = false, action = null } = {}) {
@@ -49,7 +71,7 @@ function toast(text, { error = false, action = null } = {}) {
   toastTimer = setTimeout(() => { t.hidden = true; }, error || action ? 9000 : 3500);
 }
 /** Pesan dari proses utama diawali "Error invoking remote method ...". */
-const clean = (e) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const clean = (e) => trError(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
 
 /* ---------- Panggung 3D ---------- */
 
@@ -63,46 +85,133 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.minDistance = 0.25;
 controls.maxDistance = 12;
-const key = new THREE.DirectionalLight(0xffffff, 2);
-const fill = new THREE.HemisphereLight(0xffffff, 0x9aa2b5, 1);
-scene.add(key, key.target, fill);
+const lights = new LightRig(scene);
 
 const loader = new AvatarLoader(renderer);
 let avatar = null;
 let current = null;
-let bgTexture = null;
 let out = { w: 1280, h: 720 };
 
-function applyLight() {
-  const a = THREE.MathUtils.degToRad(S.lightAngle);
-  key.position.set(Math.sin(a) * 3, 2.6, Math.cos(a) * 3);
-  key.target.position.set(0, 1.2, 0);
-  key.intensity = 2 * S.light;
-  fill.intensity = 1.1 * S.light;
+/** Lampu dihitung tiap frame karena efeknya bergerak. Layar hijau dan transparan tidak pernah ikut berubah. */
+function updateLights(dt) {
+  const changed = lights.update(S, dt, S.vlight && S.vlEffect === 'sound' ? audio.level() / Math.max(0.1, S.mouthGain) : 0);
+  if (!changed || swap.on) return;
+  const on = S.vlight && S.vlBg;
+  if (S.bg === 'color' && scene.background?.isColor) { if (on) lights.tint(scene.background, S.bgColor); else scene.background.set(S.bgColor); }
+  scene.backgroundIntensity = on && MEDIA.includes(S.bg) ? lights.dim : 1;
 }
+
+/** Efek yang butuh mikrofon atau warna layar membukanya hanya selama dipakai. */
+async function applyLightSource() {
+  paintTiles();
+  $('vlPanel').hidden = !S.vlight;
+  $('vlSpeedRow').hidden = ['none', 'sound', 'screen'].includes(S.vlEffect);
+  $('vlHint').textContent = { storm: tr`Kilat dibatasi agar tetap aman bagi penonton yang peka cahaya.`, sound: tr`Lampu mengikuti suara dari mikrofon.`, screen: tr`Lampu mengikuti warna layar utama. Gambar layar hanya dibaca di komputer ini, tidak disimpan atau dikirim.` }[S.vlight && S.vlEffect] ?? '';
+  $('vlHint').hidden = !$('vlHint').textContent;
+  applyMouthSource();
+  const want = S.vlight && S.vlEffect === 'screen';
+  if (!want) lights.screen.stop();
+  else if (!lights.screen.stream) {
+    try { await lights.screen.start(await kina.screenSource()); } catch (e) {
+      console.warn('Warna layar:', e);
+      setLight({ vlEffect: 'none' });
+      toast(tr`Warna layar tidak bisa dibaca.`, { error: true });
+    }
+  }
+}
+/** Ubah pengaturan dari program dan samakan tampilannya. */
+function setControls(values) {
+  Object.assign(S, values);
+  for (const id of Object.keys(values)) {
+    const el = $(id);
+    if (!el) continue;
+    el[el.type === 'checkbox' ? 'checked' : 'value'] = S[id];
+    if (el.type === 'range') syncRange(el);
+  }
+  save();
+}
+function setLight(values) {
+  setControls(values);
+  applyLightSource();
+}
+
+const MEDIA = ['image', 'camera'];
+const backdrop = new Backdrop({
+  onLost: () => { paintBackground(); toast(tr`Kamera latar terputus.`, { error: true }); },
+  onResize: () => paintBackground(),
+});
+/** Kamera ini berisi gambar yang dikirim KiraKina sendiri, jadi memakainya sebagai latar akan berputar tanpa akhir. */
+const isOwnCamera = (id) => /obs virtual/i.test([...$('bgCamera').options].find((o) => o.value === id)?.text ?? '');
 
 function applyBackground() {
   $('bgColorRow').hidden = S.bg !== 'color';
-  $('bgImageBtn').hidden = S.bg !== 'image';
-  scene.background = S.bg === 'color' ? new THREE.Color(S.bgColor)
-    : S.bg === 'green' ? new THREE.Color('#00ff00')
-      : S.bg === 'image' ? bgTexture : null;
-  if (!bgTexture) return;
-  const img = bgTexture.image;
-  const r = (out.w / out.h) / (img.width / img.height); // isi penuh tanpa gepeng
-  bgTexture.repeat.set(Math.min(1, r), Math.min(1, 1 / r));
-  bgTexture.offset.set((1 - bgTexture.repeat.x) / 2, (1 - bgTexture.repeat.y) / 2);
-  bgTexture.updateMatrix();
+  $('bgFileRow').hidden = S.bg !== 'image';
+  $('bgCamRow').hidden = S.bg !== 'camera';
+  $('bgMirrorRow').hidden = !MEDIA.includes(S.bg);
+  paintBackdrops();
+  paintBackground();
+  openBackdrop();
+}
+/** Pasang latar yang sudah siap ke panggung, tanpa membuka sumber baru. */
+function paintBackground() {
+  if (swap.on) { paintSwap(); return; }
+  const media = MEDIA.includes(S.bg);
+  scene.background = S.bg === 'green' ? new THREE.Color('#00ff00') : S.bg === 'transparent' ? null
+    : media && backdrop.texture ? backdrop.texture : new THREE.Color(S.bgColor); // warna mengisi selagi latar disiapkan
+  backdrop.fit(out.w / out.h, S.bgMirror);
 }
 
-async function setBackgroundImage(path, url) {
-  const tex = await new THREE.TextureLoader().loadAsync(url);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  bgTexture?.dispose();
-  bgTexture = tex;
-  S.bgImage = path;
+/** Buka sumber latar yang dipilih, atau lepaskan bila tidak dipakai lagi. */
+async function openBackdrop() {
+  const cam = S.bg === 'camera' ? $('bgCamera').value : '';
+  const file = S.bg === 'image' ? S.bgImage : '';
+  if (!cam && !file) { if (backdrop.key || backdrop.wanted) backdrop.close(); return; }
+  if (cam && vcam.on && isOwnCamera(cam)) {
+    backdrop.close();
+    toast(tr`OBS Virtual Camera sedang dipakai KiraKina untuk mengirim gambar. Pilih kamera latar lain, atau hentikan kamera virtual.`, { error: true });
+    return;
+  }
+  try {
+    const fresh = await backdrop.open(cam ? `cam:${cam}` : `file:${file}`, () => (cam
+      ? navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: cam }, width: { ideal: Math.max(out.w, out.h) }, height: { ideal: Math.min(out.w, out.h) }, frameRate: { ideal: 30 } } })
+      : kina.registerBackdrop(file)));
+    if (!fresh) return;
+    if (file) { rememberBackdrop(file); paintBackdrops(); }
+    paintBackground();
+  } catch (e) {
+    console.warn('Latar:', e);
+    const why = { NotReadableError: tr`Kamera latar sedang dipakai aplikasi lain.`, NotAllowedError: tr`Windows menolak akses kamera.`, OverconstrainedError: tr`Kamera latar tidak ditemukan.`, NotFoundError: tr`Kamera latar tidak ditemukan.` };
+    if (file && /ENOENT/.test(String(e))) { S.bgFiles = S.bgFiles.filter((b) => b.path !== file); save(); }
+    toast(cam ? why[e.name] ?? tr`Kamera latar tidak bisa dibuka: ${clean(e)}` : /ENOENT/.test(String(e)) ? tr`Berkas latar sudah tidak ada di tempatnya.` : tr`Berkas latar tidak bisa dibuka. Coba gambar PNG/JPG, atau video MP4 (H.264) atau WebM.`, { error: true });
+    if (file) { S.bgImage = ''; save(); }
+    paintBackdrops();
+    paintBackground();
+  }
+}
+
+const MAX_BACKDROPS = 9;
+function rememberBackdrop(path) {
+  if (S.bgFiles.some((b) => b.path === path)) return;
+  S.bgFiles = [{ path, name: path.split(/[\\/]/).pop(), thumb: backdrop.thumb() }, ...S.bgFiles].slice(0, MAX_BACKDROPS);
   save();
+}
+function mediaTile(name, thumb, on, run) {
+  const b = document.createElement('button');
+  const img = document.createElement(thumb ? 'img' : 'span');
+  if (thumb) { img.src = thumb; img.alt = ''; } else img.className = 'blank';
+  b.append(img, Object.assign(document.createElement('span'), { className: 'name', textContent: name }));
+  b.title = name;
+  b.setAttribute('aria-pressed', on);
+  b.onclick = run;
+  return b;
+}
+function paintBackdrops() {
+  $('bgTiles').replaceChildren(...S.bgFiles.map((b) => mediaTile(b.name, b.thumb, b.path === S.bgImage, () => useBackdrop(b.path))));
+}
+function useBackdrop(path) {
+  setControls({ bg: 'image', bgImage: path });
   applyBackground();
+  updateOutputUi();
 }
 
 function applyResolution() {
@@ -119,10 +228,10 @@ function applyResolution() {
 function shoot(kind) {
   if (!avatar) return;
   avatar.root.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(avatar.root);
+  const box = props.without(() => new THREE.Box3().setFromObject(avatar.root));
   const head = avatar.worldOf('head') ?? new THREE.Vector3(0, box.max.y * 0.87, 0);
   const hips = avatar.worldOf('hips') ?? new THREE.Vector3(0, box.max.y * 0.53, 0);
-  const top = Math.max(box.max.y, head.y + 0.1);
+  const top = Math.max(box.max.y, head.y + 0.1, props.top(S.props));
   const unit = Math.max(0.2, head.y - hips.y);
   const [low, high] = {
     face: [head.y - unit * 0.32, top + unit * 0.08],
@@ -143,7 +252,8 @@ function shoot(kind) {
 /* ---------- Karakter ---------- */
 
 let loadSeq = 0;
-async function loadModel(info) {
+/** @param {() => void} [onSwap] dijalankan tepat saat karakter bertukar, menggantikan bidikan bawaan */
+async function loadModel(info, onSwap) {
   if (!info) return;
   if (info.choices) return showChoices(info);
   if (info.ext === 'vroid') return showVroid(info);
@@ -153,13 +263,18 @@ async function loadModel(info) {
   try {
     const next = await loader.load(info.url, info.ext, S.boneMaps[info.path], info);
     if (seq !== loadSeq) { next.dispose(); return; } // pengguna sudah memilih karakter lain
+    captureAnchors(next);
+    props.detach();
     if (avatar) { scene.remove(avatar.root); avatar.dispose(); }
     const sameFile = current?.path === info.path;
     avatar = next;
+    lights.attach(avatar.root);
     current = info;
     scene.add(avatar.root);
+    props.avatar = avatar;
+    applyProps();
     motion.reset();
-    if (!sameFile) shoot('half');
+    if (onSwap) onSwap(); else if (!sameFile) shoot('half');
     avatar.resetPhysics();
     describeModel();
     S.recent = [{ path: info.path, name: info.name }, ...S.recent.filter((r) => r.path !== info.path)].slice(0, 8);
@@ -169,24 +284,28 @@ async function loadModel(info) {
     if (seq !== loadSeq) return;
     console.error(e);
     $('welcome').hidden = Boolean(avatar);
-    toast(`Karakter tidak bisa dimuat: ${explain(e)}`, { error: true });
+    toast(tr`Karakter tidak bisa dimuat: ${explain(e)}`, { error: true });
   } finally {
     if (seq === loadSeq) $('loading').hidden = true;
   }
 }
 
 function describeModel() {
-  const mouth = avatar.detailCount === 52 ? 'ekspresi lengkap (ARKit)' : avatar.detailCount ? 'mulut, kedip, alis, dan kelopak rinci' : avatar.kind.startsWith('VRM') || avatar.hasMouth ? 'mulut dan kedip'
-    : avatar.map?.jaw ? 'rahang' : 'tanpa ekspresi wajah';
-  $('modelInfo').textContent = `${avatar.title || current.name} (${avatar.kind}). ${avatar.bones.size} tulang, ${mouth}.`;
+  const mouth = avatar.detailCount === 52 ? tr`ekspresi lengkap (ARKit)` : avatar.detailCount ? tr`mulut, kedip, alis, dan kelopak rinci` : avatar.kind.startsWith('VRM') || avatar.hasMouth ? tr`mulut dan kedip`
+    : avatar.map?.jaw ? tr`rahang` : tr`tanpa ekspresi wajah`;
+  $('modelInfo').textContent = tr`${avatar.title || current.name} (${avatar.kind}). ${avatar.bones.size} tulang, ${mouth}.`;
+  $('hairHint').textContent = avatar.hair.count ? tr`Tangan dan jari menyibak rambut saat menyentuhnya.` : tr`Rambut karakter ini tidak punya tulang, jadi tidak bisa bergerak sendiri.`;
+  $('clothSway').disabled = $('clothSoft').disabled = !avatar.cloth?.count;
+  $('clothHint').textContent = !avatar.cloth ? tr`Karakter VRM memakai fisika baju bawaannya sendiri.` : avatar.cloth.count ? tr`Baju bergerak mengikuti badan, kaki, dan sentuhan tangan.` : tr`Baju karakter ini tidak punya tulang, jadi tidak bisa berayun.`;
   $('bonesBtn').hidden = !avatar.boneNames;
   if (avatar.boneNames && !['head', 'leftUpperArm', 'rightUpperArm'].every((b) => avatar.bones.has(b))) {
-    toast(avatar.nodeNames.length ? 'Sebagian tulang tidak dikenali.' : 'Model ini tidak punya tulang, jadi tidak bisa digerakkan.', {
-      error: true, action: avatar.nodeNames.length ? { label: 'Atur peta tulang', run: openBones } : null,
+    toast(avatar.nodeNames.length ? tr`Sebagian tulang tidak dikenali.` : tr`Model ini tidak punya tulang, jadi tidak bisa digerakkan.`, {
+      error: true, action: avatar.nodeNames.length ? { label: tr`Atur peta tulang`, run: openBones } : null,
     });
   }
-  else if (avatar.missingTextures) toast(`Tekstur untuk ${avatar.missingTextures} bagian tidak ditemukan. Taruh gambarnya di folder yang sama dengan berkas FBX, atau di folder "textures".`, { error: true });
+  else if (avatar.missingTextures) toast(tr`Tekstur untuk ${avatar.missingTextures} bagian tidak ditemukan. Taruh gambarnya di folder yang sama dengan berkas FBX, atau di folder "textures".`, { error: true });
   const box = $('emotions');
+  $('emotionHint').textContent = avatar.emotions.length ? tr`Klik, atau tekan angkanya di keyboard.` : tr`Karakter ini tidak punya ekspresi khusus.`;
   box.replaceChildren(...avatar.emotions.map((e, i) => {
     const b = document.createElement('button');
     b.textContent = `${EMOTION_LABEL[e]} (${i + 1})`;
@@ -197,7 +316,7 @@ function describeModel() {
   toggleEmotion(null);
 }
 
-const EMOTION_LABEL = { happy: 'Senang', angry: 'Marah', sad: 'Sedih', relaxed: 'Santai', surprised: 'Kaget' };
+const EMOTION_LABEL = { happy: tr`Senang`, angry: tr`Marah`, sad: tr`Sedih`, relaxed: tr`Santai`, surprised: tr`Kaget` };
 let emotion = null;
 const emotionLevel = {};
 function toggleEmotion(e) {
@@ -218,16 +337,16 @@ function fillRecent() {
 function explain(e) {
   const m = clean(e);
   const v = /FBX version not supported, FileVersion: (\d+)/.exec(m);
-  if (v) return `versi FBX-nya terlalu lama (${v[1]}). Simpan ulang sebagai FBX 2014 atau lebih baru, misalnya lewat Blender.`;
-  if (/Unknown format|Cannot find the version number/i.test(m)) return 'berkas FBX rusak atau bukan FBX.';
-  if (/Failed to (load|fetch)|404/i.test(m)) return 'ada berkas pendukung (.bin atau tekstur) yang tidak ditemukan di sebelahnya.';
+  if (v) return tr`versi FBX-nya terlalu lama (${v[1]}). Simpan ulang sebagai FBX 2014 atau lebih baru, misalnya lewat Blender.`;
+  if (/Unknown format|Cannot find the version number/i.test(m)) return tr`berkas FBX rusak atau bukan FBX.`;
+  if (/Failed to (load|fetch)|404/i.test(m)) return tr`ada berkas pendukung (.bin atau tekstur) yang tidak ditemukan di sebelahnya.`;
   return m;
 }
 
-function showChoices(info) {
-  const size = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+function showChoices(info, run = openPath) {
+  const size = (n) => (n > 1e6 ? `${(n / 1e6).toLocaleString(LOCALE[LANG], { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
   $('pickName').textContent = info.archive;
-  $('pickList').replaceChildren(...info.choices.map((c) => option(c.member.split('/').pop(), `${c.member} · ${size(c.size)}`, () => { $('pickDlg').close(); openPath(c.path); })));
+  $('pickList').replaceChildren(...info.choices.map((c) => option(c.member.split('/').pop(), `${c.member} · ${size(c.size)}`, () => { $('pickDlg').close(); run(c.path); })));
   $('pickDlg').showModal();
 }
 function option(title, detail, run) {
@@ -240,25 +359,25 @@ function option(title, detail, run) {
   return b;
 }
 
-async function openPath(path) {
+async function openPath(path, onSwap) {
   const linked = /\.vroid$/i.test(path) && S.vroidLinks[path];
   if (linked) {
     const info = await kina.registerModel(linked).catch(() => null);
     if (info) {
-      await loadModel(info);
-      toast(`Memakai ${info.name}, hasil ekspor proyek ini.`, { action: { label: 'Ganti VRM', run: () => { delete S.vroidLinks[path]; save(); openPath(path); } } });
+      await loadModel(info, onSwap);
+      toast(tr`Memakai ${info.name}, hasil ekspor proyek ini.`, { action: { label: tr`Ganti VRM`, run: () => { delete S.vroidLinks[path]; save(); openPath(path); } } });
       return;
     }
   }
   if (/\.(zip|rar|7z)(\||$)/i.test(path)) { $('loading').hidden = false; $('welcome').hidden = true; }
-  try { await loadModel(await kina.registerModel(path)); } catch (e) {
+  try { await loadModel(await kina.registerModel(path), onSwap); } catch (e) {
     $('loading').hidden = true;
     $('welcome').hidden = Boolean(avatar);
     S.recent = S.recent.filter((r) => r.path !== path);
     save();
     fillRecent();
     const missing = /ENOENT/.test(String(e));
-    toast(missing ? 'Berkas karakter sudah tidak ada di tempatnya.' : clean(e), { error: true });
+    toast(missing ? tr`Berkas karakter sudah tidak ada di tempatnya.` : clean(e), { error: true });
   }
 }
 
@@ -273,7 +392,7 @@ function showVroid(info) {
   $('welcome').hidden = Boolean(avatar);
   $('vroidThumb').hidden = !info.thumbnail;
   $('vroidThumb').src = info.thumbnail || '';
-  const day = (t) => new Date(t).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  const day = (t) => new Date(t).toLocaleDateString(LOCALE[LANG], { day: 'numeric', month: 'short', year: 'numeric' });
   $('vroidFound').hidden = !info.exports.length;
   $('vroidList').replaceChildren(...info.exports.map((x) => option(x.title || x.name, `${x.name} · ${x.folder} · ${day(x.at)}`, () => {
     linkVroid(x.path);
@@ -282,7 +401,7 @@ function showVroid(info) {
   })));
   $('vroidOpen').onclick = async () => {
     const err = await kina.openVroid(info.file);
-    if (err) toast('VRoid Studio tidak bisa dibuka. Buka berkasnya secara manual.', { error: true });
+    if (err) toast(tr`VRoid Studio tidak bisa dibuka. Buka berkasnya secara manual.`, { error: true });
   };
   $('vroidDlg').showModal();
 }
@@ -290,24 +409,26 @@ kina.onVroidExport((m) => {
   if (!vroidProject) return; // pengguna sudah memilih VRM lain
   linkVroid(m.path);
   $('vroidDlg').close();
-  toast('Ekspor VRM ditemukan.');
+  toast(tr`Ekspor VRM ditemukan.`);
   loadModel(m);
 });
 
 const BONE_LABEL = {
-  hips: 'Pinggul', spine: 'Tulang belakang', chest: 'Dada', upperChest: 'Dada atas', neck: 'Leher', head: 'Kepala', jaw: 'Rahang',
-  Eye: 'Mata', Shoulder: 'Bahu', UpperArm: 'Lengan atas', LowerArm: 'Lengan bawah', Hand: 'Tangan', UpperLeg: 'Paha', LowerLeg: 'Betis', Foot: 'Kaki',
+  hips: tr`Pinggul`, spine: tr`Tulang belakang`, chest: tr`Dada`, upperChest: tr`Dada atas`, neck: tr`Leher`, head: tr`Kepala`, jaw: tr`Rahang`,
+  Eye: tr`Mata`, Shoulder: tr`Bahu`, UpperArm: tr`Lengan atas`, LowerArm: tr`Lengan bawah`, Hand: tr`Tangan`, UpperLeg: tr`Paha`, LowerLeg: tr`Betis`, Foot: tr`Kaki`,
 };
 const boneLabel = (b) => {
   const m = /^(left|right)(.+)$/.exec(b);
-  return m ? `${BONE_LABEL[m[2]]} ${m[1] === 'left' ? 'kiri' : 'kanan'}` : BONE_LABEL[b];
+  if (!m) return BONE_LABEL[b];
+  const name = BONE_LABEL[m[2]];
+  return m[1] === 'left' ? tr`${name} kiri` : tr`${name} kanan`;
 };
 function openBones() {
   $('bonesList').replaceChildren(...MAIN_BONES.map((b) => {
     const l = document.createElement('label');
     const s = document.createElement('select');
     s.dataset.bone = b;
-    s.append(new Option('(kosong)', ''), ...avatar.nodeNames.map((n) => new Option(n, n)));
+    s.append(new Option(tr`(kosong)`, ''), ...avatar.nodeNames.map((n) => new Option(n, n)));
     s.value = avatar.boneNames[b] ?? '';
     l.append(boneLabel(b), s);
     return l;
@@ -323,6 +444,223 @@ $('bonesApply').onclick = () => {
   $('bonesDlg').close();
   loadModel(current);
 };
+
+/* ---------- Mode Swap ---------- */
+
+const swap = {
+  on: false, plate: new Plate(), texture: null, shown: -1, fit: null, at: 0, seenAt: 0, resultAt: 0, view: null, countdown: 0,
+  cam: { x: 0, y: 0 }, light: null, tone: null, dir: new THREE.Vector3(0.2, 0.5, 1).normalize(), color: new THREE.Color(1, 1, 1),
+  person: document.createElement('canvas'), raw: document.createElement('canvas'),
+  small: Object.assign(document.createElement('canvas'), { width: 128, height: 72 }),
+};
+
+renderer.shadowMap.enabled = true;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.32 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+floor.visible = false;
+scene.add(floor);
+lights.key.shadow.mapSize.set(1024, 1024);
+Object.assign(lights.key.shadow.camera, { left: -2.5, right: 2.5, top: 2.5, bottom: -2.5, near: 0.5, far: 12 });
+lights.key.shadow.radius = 4;
+lights.key.shadow.bias = -0.0005;
+
+/** Latar panggung selama mode ini: latar bersih dari kamera, mengisi penuh bingkai. */
+function paintSwap() {
+  const { plate } = swap;
+  if (!plate.filled) { scene.background = new THREE.Color(S.bgColor); return; }
+  const size = `${plate.canvas.width}x${plate.canvas.height}`;
+  if (!swap.texture || swap.size !== size) {
+    swap.texture?.dispose();
+    swap.texture = Object.assign(new THREE.CanvasTexture(plate.canvas), { colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter });
+    swap.size = size;
+  }
+  // Ambil bagian kanvas yang sejajar dengan arah kamera sekarang, lalu penuhi bingkai keluaran.
+  const fill = cover(out.w / out.h, plate.size[0] / plate.size[1], S.mirror);
+  const view = plate.view(swap.cam);
+  const [rx, ry] = fill.repeat;
+  const [ox, oy] = fill.offset;
+  swap.texture.repeat.set(rx * view.w, ry * view.h);
+  swap.texture.offset.set(view.x + ox * view.w, 1 - view.y - view.h + oy * view.h);
+  if (swap.shown !== plate.version) { swap.shown = plate.version; swap.texture.needsUpdate = true; }
+  scene.background = swap.texture;
+  scene.backgroundIntensity = 1;
+}
+
+/** Salinan kecil frame: abu-abu untuk membaca gerak kamera, warna rata-rata untuk lampu. */
+function readSmall(source, person) {
+  const c = swap.small;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(source, 0, 0, c.width, c.height);
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  let skip = null;
+  if (person) {
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(person, 0, 0, c.width, c.height);
+    const a = g.getImageData(0, 0, c.width, c.height).data;
+    skip = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < skip.length; i++) skip[i] = a[i * 4 + 3] > 20 ? 1 : 0;
+  }
+  const gray = new Uint8Array(c.width * c.height);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < gray.length; i++) {
+    const [r, gr, b] = [px[i * 4], px[i * 4 + 1], px[i * 4 + 2]];
+    gray[i] = 0.299 * r + 0.587 * gr + 0.114 * b;
+    if (!skip?.[i]) { sum[0] += r; sum[1] += gr; sum[2] += b; n++; }
+  }
+  const rgb = sum.map((v) => v / Math.max(1, n) / 255);
+  return { gray, skip, rgb, w: c.width, h: c.height };
+}
+
+function feedSwap(r, now) {
+  swap.resultAt = now;
+  if (r.pose || r.face || Object.keys(r.hands).length) swap.seenAt = now;
+  if (r.face?.light) swap.light = r.face.light;
+  if (!r.frame || !r.pose || !r.mask) { swap.plate.drop(); return; } // tanpa siluet tidak ada yang boleh masuk ke latar
+  const { width: W, height: H } = r.frame;
+  drawPerson(swap.person, swap.raw, r.mask, r.pose.image, r.hands, r.face?.points);
+  const small = readSmall(r.frame, swap.person);
+  swap.tone = small.rgb;
+  swap.plate.resize(W, H);
+  const moved = swap.plate.track(small.gray, small.w, small.h, small.skip, S.swapStrict);
+  if (moved) {
+    swap.cam.x -= moved.x;
+    swap.cam.y -= moved.y;
+    if (swap.view) { swap.view.u += moved.x; swap.view.v += moved.y; }
+  }
+  if (!S.swapStrict && !swap.countdown) swap.plate.feed(r.frame, W, H, swap.person);
+  const fit = bodyFit(r.pose.image, r.pose.world, W, H);
+  // Letak disimpan relatif terhadap latar, supaya avatar menempel di tempatnya saat kamera bergeser.
+  if (fit) Object.assign(swap, { fit: { ...fit, W, H, wu: fit.u - swap.plate.pos.x, wv: fit.v - swap.plate.pos.y }, at: now });
+}
+
+/** Atur kamera 3D supaya bahu avatar tepat di bahu pengguna, seukuran badannya; geser latar dengan halus. */
+function placeSwap(dt) {
+  const slide = 1 - Math.exp(-dt * 12);
+  swap.cam.x += (swap.plate.pos.x - swap.cam.x) * slide;
+  swap.cam.y += (swap.plate.pos.y - swap.cam.y) * slide;
+  paintSwap();
+  floor.visible = false;
+  if (!avatar) return;
+  const { fit } = swap;
+  avatar.root.visible = Boolean(fit) && performance.now() - swap.at < 1500;
+  if (!fit) return;
+  avatar.root.updateWorldMatrix(true, true);
+  const [l, r, hips] = ['leftUpperArm', 'rightUpperArm', 'hips'].map((b) => avatar.worldOf(b));
+  if (!l || !r || !hips) { avatar.root.visible = true; return; }
+  const P = l.clone().add(r).multiplyScalar(0.5);
+  const size = sizeRatio(fit, P.distanceTo(hips), l.distanceTo(r), avatar.legLength ? avatar.legLength[0] + avatar.legLength[1] : 0);
+  const c = (swap.view ??= { u: fit.wu, v: fit.wv, ppm: 0, x: P.x, y: P.y, z: P.z });
+  // Diam: sangat halus. Bergerak jauh: cepat menyusul.
+  const hz = Math.min(36, 9 + 260 * Math.hypot(fit.wu - c.u, fit.wv - c.v));
+  const ease = (key, goal, rate) => { c[key] += (goal - c[key]) * (1 - Math.exp(-dt * rate)); };
+  ease('u', fit.wu, hz);
+  ease('v', fit.wv, hz);
+  for (const key of ['x', 'y', 'z']) ease(key, P[key], 18);
+  const at = toFrame(c.u + swap.cam.x, c.v + swap.cam.y, fit.W, fit.H, out.w, out.h, S.mirror);
+  const ppm = fit.ppm * at.zoom * size;
+  if (!c.ppm) c.ppm = ppm; else ease('ppm', ppm, 4); // ukuran diubah pelan supaya tidak berdenyut
+  const eye = placeCamera(c, at.u, at.v - S.swapY, c.ppm * S.swapSize, out.w, out.h, camera.fov);
+  camera.position.set(eye.x, eye.y, eye.z);
+  camera.quaternion.identity();
+  if (S.swapShadow && fit.leg && avatar.root.visible) {
+    const feet = ['leftFoot', 'rightFoot'].map((b) => avatar.worldOf(b)?.y ?? 0);
+    floor.position.set(hips.x, Math.min(...feet) - 0.07, hips.z);
+    floor.visible = true;
+  }
+}
+
+/** Arah, warna, dan terang lampu dari kamera; berubah pelan supaya tidak berkedip. */
+function followLight(dt) {
+  if (!swap.on) { lights.follow = null; return; }
+  const k = 1 - Math.exp(-dt * 2.5);
+  if (swap.light) {
+    const [x, y, z] = swap.light.dir;
+    const goal = new THREE.Vector3((S.mirror ? -x : x) * 1.5, Math.max(0.3, y + 0.3), Math.max(0.25, z)).normalize();
+    swap.dir.lerp(goal, k).normalize();
+  }
+  const rgb = swap.tone ?? [0.5, 0.5, 0.5];
+  const max = Math.max(...rgb, 0.05);
+  swap.color.lerp(new THREE.Color().setRGB(...rgb.map((v) => 0.55 + 0.45 * (v / max)), THREE.SRGBColorSpace), k);
+  const bright = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const level = Math.min(0.95, Math.max(0.55, 0.45 + bright * 0.75));
+  swap.level = (swap.level ?? 1) + (level - (swap.level ?? 1)) * k;
+  const at = avatar?.worldOf('hips') ?? new THREE.Vector3(0, 1, 0);
+  lights.follow = S.swapLight ? { dir: swap.dir, color: swap.color, level: swap.level, strength: swap.light?.strength ?? 0.3, at } : null;
+}
+
+function castShadows(on) {
+  lights.key.castShadow = on;
+  avatar?.root.traverse((o) => { if (o.isMesh) o.castShadow = on; });
+}
+
+/** Ambil latar setelah hitung mundur, hanya bila selama pengambilan tidak ada orang. */
+function captureBackground() {
+  if (!swap.on || swap.countdown) return;
+  let left = 5;
+  let shot = null;
+  const wait = (ms) => { swap.countdown = setTimeout(tick, ms); };
+  const tick = () => {
+    if (!swap.on || !tracker.stream) { swap.countdown = 0; return; }
+    if (left > 0) { toast(tr`Keluar dari bingkai kamera. ${left--}`); wait(1000); return; }
+    if (!shot) {
+      shot = Object.assign(document.createElement('canvas'), { width: video.videoWidth, height: video.videoHeight, at: performance.now() });
+      shot.getContext('2d').drawImage(video, 0, 0);
+      wait(900);
+      return;
+    }
+    swap.countdown = 0;
+    // Pelacak harus sempat memeriksa sesudah gambar diambil, dan tidak melihat siapa pun di sekitar saat itu.
+    if (swap.resultAt < shot.at + 300 || swap.seenAt > shot.at - 700) {
+      toast(tr`Latar belum diambil karena masih ada orang di bingkai. Klik Ambil latar kosong untuk mengulang.`, { error: true });
+      return;
+    }
+    swap.plate.capture(shot, shot.width, shot.height);
+    const small = readSmall(shot);
+    swap.plate.track(small.gray, small.w, small.h, null, true);
+    swap.tone = small.rgb;
+    swap.cam = { x: 0, y: 0 };
+    paintSwap();
+    toast(tr`Latar kosong disimpan. Silakan kembali.`);
+  };
+  wait(0);
+}
+
+function paintSwapUi() {
+  $('swap').checked = swap.on;
+  $('swapPanel').hidden = !swap.on;
+}
+
+async function setSwap(on) {
+  if (on === swap.on) return;
+  if (on) {
+    if (!avatar) { toast(tr`Buka karakter dulu.`); return paintSwapUi(); }
+    if (!tracker.stream) await startCamera();
+    if (!tracker.stream) return paintSwapUi(); // pesannya sudah ditampilkan
+    swap.plate.reset();
+    Object.assign(swap, { on: true, fit: null, view: null, light: null, tone: null, cam: { x: 0, y: 0 }, eye: camera.position.toArray(), target: controls.target.toArray() });
+    controls.enabled = false;
+  } else {
+    swap.on = false;
+    clearTimeout(swap.countdown);
+    swap.countdown = 0;
+    swap.plate.reset();
+    controls.enabled = true;
+    floor.visible = false;
+    if (avatar) avatar.root.visible = true;
+    camera.position.fromArray(swap.eye);
+    controls.target.fromArray(swap.target);
+    controls.update();
+  }
+  sendConfig();
+  updatePip();
+  paintBackground();
+  paintSwapUi();
+  if (on && S.swapStrict) captureBackground();
+}
+$('swap').onchange = (e) => setSwap(e.target.checked);
+$('swapCapture').onclick = captureBackground;
 
 /* ---------- Gerak ---------- */
 
@@ -347,6 +685,9 @@ const motion = {
   },
   eyes: new EyeTracker(),
   breather: new Breather(),
+  idle: new IdleBlend(),
+  player: new MotionPlayer(),
+  gesture: new GestureGate(),
   gate: { on: false, since: 0, last: 0, held: null },
   facing: new Facing(),
   hair: { back: null, at: -1e9 }, // petunjuk membelakangi kamera
@@ -412,8 +753,13 @@ function gateFace(face, now) {
 
 function onTracking(r) {
   const now = performance.now();
+  if (swap.on) feedSwap(r, now);
   tuneFilters();
   const faceOn = gateFace(r.face, now);
+  if (S.gestures && !guide.on) {
+    const sign = motion.gesture.update(raisedHand(r), now);
+    if (sign) runAction(S.gestureMap[sign]);
+  }
   const t = { at: now, head: null, face: null, lean: 0, pose: null, poseImage: null, hands: {}, offset: null };
   if (r.face) {
     const F = motion.filters;
@@ -430,6 +776,7 @@ function onTracking(r) {
     motion.look = look;
     const gaze = F.gaze.apply(look, now);
     tracker.lastFace = { q: q.toArray(), x: r.face.cropped ? 0 : p.x, yaw: gaze.yaw, pitch: gaze.pitch, shapes, metrics, at: now };
+    guide.sample(r.face);
     if (!S.calibration?.shapes && faceOn && !shut && ++tracker.warmup === 15) calibrate(true);
     const c = S.calibration ?? { q: [0, 0, 0, 1], x: 0, yaw: 0, pitch: 0 };
     q.multiply(new THREE.Quaternion().fromArray(c.q).invert());
@@ -491,9 +838,20 @@ function animate(dt, time) {
   const solved = motion.solver.solve(
     { head: t?.head, lean: t?.lean, pose: t?.pose, poseImage: t?.poseImage, hands: t?.hands, skin: t?.skin },
     avatar.bones, {
-      arms: S.pose, legs: S.legs && S.pose, now: performance.now(),
+      arms: S.pose || swap.on, legs: S.legs && (S.pose || swap.on), now: performance.now(),
       neutralPitch: S.calibration?.tilt ?? 0, fingerGain: S.fingerGain, thumbRest: avatar.thumbRest, handsOn: S.hands,
     });
+  const idleOn = motion.idle.update(Boolean(t && (t.face || t.pose)), dt, S.idlePose !== 'off');
+  // Pilihan "Tetap diam" memudar dari sikap terakhir, bukan melompat.
+  if (S.idlePose !== 'off') motion.idleKind = S.idlePose;
+  const idle = idleOn > 0 ? idlePose(motion.idleKind, time, avatar.bones) : null;
+  if (idle) for (const [name, q] of Object.entries(idle.bones)) if (solved.bones[name]) solved.bones[name].slerp(q, idleOn);
+  const play = motion.player.update(dt, S.motionLoop, avatar.bones, avatar.legLength);
+  if (play) {
+    play.bones = fold(play.bones, avatar.bones);
+    if (S.motionHead && t?.head) { delete play.bones.head; delete play.bones.neck; }
+    for (const [name, q] of Object.entries(play.bones)) (solved.bones[name] ??= new THREE.Quaternion()).slerp(q, play.w);
+  }
   const now = performance.now();
   for (const [part, how] of Object.entries(solved.seen.mode)) {
     const m = (motion.mode[part] ??= { how, at: -1e9 });
@@ -523,7 +881,9 @@ function animate(dt, time) {
     else if (/Hand$/.test(name)) { k = kArm * Math.min(gentle(`${side}Hand`), gentle(`${side}Arm`)); limit = 3; }
     else if (/Arm$|Shoulder$/.test(name)) k = kArm * gentle(`${side}Arm`);
     const c = (motion.bones[name] ??= q.clone());
-    c.slerp(q, k * settle(c.angleTo(q), limit * RAD * calm));
+    k *= settle(c.angleTo(q), limit * RAD * calm);
+    if (play?.bones[name]) k += (1 - k) * play.w; // gerakan siap pakai sudah halus
+    c.slerp(q, k);
   }
   const air = motion.breather.update(dt, S.breathRate, S.breath ? S.breathDepth : 0);
   const pose = applyBreath(motion.bones, air, avatar.bones);
@@ -537,9 +897,11 @@ function animate(dt, time) {
     if (S.move && t?.offset) hipsGoal.copy(t.offset).multiplyScalar((a + b) / 0.82); // skala ke tinggi avatar
     hipsGoal.y += Math.min(0, reach - (a + b));
   }
+  if (play) hipsGoal.lerp(play.offset, play.w);
   const chase = (axis, k, limit) => {
     const gap = hipsGoal[axis] - motion.hips[axis];
-    motion.hips[axis] += gap * k * settle(Math.abs(gap), limit * calm);
+    const step = k * settle(Math.abs(gap), limit * calm);
+    motion.hips[axis] += gap * (step + (1 - step) * (play?.w ?? 0));
   };
   chase('x', rate(7), 0.02);
   chase('z', rate(5), 0.05); // jarak ke kamera paling berisik
@@ -553,6 +915,7 @@ function animate(dt, time) {
     const b = time > motion.nextBlink ? Math.sin(((time - motion.nextBlink) / 0.16) * Math.PI) : 0;
     goal.presets.blinkLeft = goal.presets.blinkRight = Math.max(0, b);
     goal.arkit.eyeBlinkLeft = goal.arkit.eyeBlinkRight = goal.presets.blinkLeft;
+    if (idle) goal.gaze = { yaw: idle.gaze.yaw * idleOn, pitch: idle.gaze.pitch * idleOn };
   }
   const mic = S.mouthSource !== 'camera' ? audio.level() : 0;
   if (S.mouthSource === 'mic') Object.assign(goal.presets, { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 });
@@ -573,13 +936,16 @@ function animate(dt, time) {
   f.open = mix(f.open, goal.open, kFace);
 
   for (const e of avatar.emotions) {
-    const want = emotion === e ? 1 : S.autoSmile && !emotion && e === 'happy' ? goal.smile * 0.8 : 0;
+    const want = emotion === e ? 1 : S.autoSmile && !emotion && e === 'happy' ? goal.smile * 0.8 : (play?.emotions?.[e] ?? 0) * (play?.w ?? 0);
     emotionLevel[e] = mix(emotionLevel[e] ?? 0, want, 1 - Math.exp(-dt * 10));
   }
   avatar.setFace(f, emotionLevel);
   motion.gaze.yaw = mix(motion.gaze.yaw, goal.gaze.yaw, kHead);
   motion.gaze.pitch = mix(motion.gaze.pitch, goal.gaze.pitch, kHead);
   avatar.setGaze(motion.gaze.yaw, motion.gaze.pitch);
+  avatar.hair.touch = S.hairTouch;
+  avatar.hair.soft = S.hairSoft;
+  if (avatar.cloth) { avatar.sway = S.clothSway; avatar.cloth.soft = S.clothSoft; }
   avatar.update(dt);
 }
 
@@ -598,25 +964,27 @@ function startWorker() {
       tracker.ms = data.ms;
       tracker.stages = data.stages;
       if (tracker.stream) {
-        if (!tracker.live) { tracker.live = true; $('trackInfo').textContent = tracker.cpu ? 'Pelacakan aktif di CPU, mungkin lebih lambat.' : 'Pelacakan aktif.'; }
+        if (!tracker.live) { tracker.live = true; $('trackInfo').textContent = tracker.cpu ? tr`Pelacakan aktif di CPU, mungkin lebih lambat.` : tr`Pelacakan aktif.`; }
         onTracking(data);
       }
+      data.frame?.close();
     } else if (data.type === 'ready') {
       tracker.ready = true;
+      tracker.mesh = data.mesh;
       tracker.cpu = Object.values(data.delegates).includes('CPU');
     } else if (data.type === 'skip') tracker.busy = false;
     else if (data.type === 'error') {
       if (data.during === 'frame') tracker.busy = false;
       console.error(data.message);
-      $('trackInfo').textContent = 'Pelacakan bermasalah.';
-      toast(`Pelacakan gagal: ${data.message}`, { error: true });
+      $('trackInfo').textContent = tr`Pelacakan bermasalah.`;
+      toast(tr`Pelacakan gagal: ${data.message}`, { error: true });
     }
   };
-  w.onerror = (e) => toast(`Pelacakan gagal dimuat: ${e.message}`, { error: true });
+  w.onerror = (e) => toast(tr`Pelacakan gagal dimuat: ${e.message}`, { error: true });
   tracker.worker = w;
 }
 const sendConfig = () => tracker.worker?.postMessage({
-  type: 'config', config: { pose: S.pose, hands: S.hands && S.pose, poseModel: S.poseModel },
+  type: 'config', config: { pose: S.pose || swap.on, hands: S.hands && (S.pose || swap.on), mask: swap.on, poseModel: S.poseModel, zoom: S.faceZoom && S['pip-on'] && !swap.on },
 });
 
 /** Dipanggil dari loop utama, karena requestVideoFrameCallback berhenti saat jendela tertutup. */
@@ -641,11 +1009,18 @@ async function listDevices() {
     const list = all.filter((d) => d.kind === kind && d.deviceId !== 'default' && d.deviceId !== 'communications');
     if (kind === 'videoinput') list.sort((a, b) => VIRTUAL.test(a.label) - VIRTUAL.test(b.label));
     sel.replaceChildren(...list.map((d, i) => new Option(d.label || `${name} ${i + 1}`, d.deviceId)));
-    if (!list.length) sel.append(new Option(`${name} tidak ditemukan`, ''));
+    if (!list.length) sel.append(new Option(tr`${name} tidak ditemukan`, ''));
     if (list.some((d) => d.deviceId === S[sel.id])) sel.value = S[sel.id];
   };
-  fill($('camera'), 'videoinput', 'Kamera');
-  fill($('mic'), 'audioinput', 'Mikrofon');
+  fill($('camera'), 'videoinput', tr`Kamera`);
+  fill($('bgCamera'), 'videoinput', tr`Kamera`);
+  const bgCam = $('bgCamera');
+  if (bgCam.value !== S.bgCamera) { // belum dipilih: utamakan kamera yang bukan untuk pelacakan
+    const free = [...bgCam.options].find((o) => o.value !== $('camera').value);
+    if (free) bgCam.value = free.value;
+  }
+  if (S.bg === 'camera' && !backdrop.texture) applyBackground();
+  fill($('mic'), 'audioinput', tr`Mikrofon`);
 }
 
 async function startCamera() {
@@ -664,26 +1039,28 @@ async function startCamera() {
     stream.getVideoTracks()[0].onended = () => {
       stopCamera();
       tracker.wanted = true; // terputus sendiri, bukan dimatikan pengguna
-      toast('Kamera terputus.', { error: true });
+      toast(tr`Kamera terputus.`, { error: true });
     };
     video.srcObject = stream;
     await video.play();
     startWorker();
     tracker.live = false;
-    $('trackInfo').textContent = 'Menyiapkan pelacakan…';
+    $('trackInfo').textContent = tr`Menyiapkan pelacakan…`;
     sendConfig();
-    $('camBtn').textContent = 'Matikan kamera';
+    setLabel('camBtn', tr`Matikan kamera`);
+    $('camBtn').classList.remove('primary');
     $('calBtn').disabled = false;
     updatePip();
     await listDevices();
   } catch (e) {
     stopCamera();
-    const why = { NotFoundError: 'Kamera tidak ditemukan.', NotReadableError: 'Kamera sedang dipakai aplikasi lain.', NotAllowedError: 'Windows menolak akses kamera. Izinkan di Settings, Privacy & security, Camera.' };
-    toast(why[e.name] ?? `Kamera tidak bisa dibuka: ${e.message}`, { error: true });
+    const why = { NotFoundError: tr`Kamera tidak ditemukan.`, NotReadableError: tr`Kamera sedang dipakai aplikasi lain.`, NotAllowedError: tr`Windows menolak akses kamera. Izinkan di Settings, Privacy & security, Camera.` };
+    toast(why[e.name] ?? tr`Kamera tidak bisa dibuka: ${e.message}`, { error: true });
   } finally { $('camBtn').disabled = false; }
 }
 
 function stopCamera() {
+  if (swap.on) setSwap(false);
   tracker.session++;
   tracker.wanted = false;
   tracker.busy = false;
@@ -691,9 +1068,10 @@ function stopCamera() {
   tracker.stream = null;
   motion.target = null;
   video.srcObject = null;
-  $('camBtn').textContent = 'Nyalakan kamera';
+  setLabel('camBtn', tr`Nyalakan kamera`);
+  $('camBtn').classList.add('primary');
   $('calBtn').disabled = true;
-  $('trackInfo').textContent = 'Kamera belum aktif.';
+  $('trackInfo').textContent = tr`Kamera belum aktif.`;
   updatePip();
 }
 
@@ -702,7 +1080,7 @@ function calibrate(auto = false) {
   const fresh = (o) => (o && now - o.at < 700 ? o : null);
   const face = fresh(tracker.lastFace);
   const body = fresh(tracker.lastBody);
-  if (!face && !body) return toast('Wajah dan badan belum terlihat kamera.', { error: true });
+  if (!face && !body) return toast(tr`Wajah dan badan belum terlihat kamera.`, { error: true });
   const { at: _at, ...neutral } = face ?? {};
   S.calibration = {
     q: [0, 0, 0, 1], x: 0, yaw: 0, pitch: 0, ...S.calibration, ...neutral,
@@ -711,8 +1089,8 @@ function calibrate(auto = false) {
   if (body && !auto) tracker.bodyBase = body;
   save();
   if (!auto) {
-    toast(face && body ? 'Wajah dan posisi berdiri disimpan sebagai netral.'
-      : face ? 'Wajah netral disimpan.' : 'Posisi berdiri disimpan. Wajah belum terlihat, jadi netralnya belum berubah.');
+    toast(face && body ? tr`Wajah dan posisi berdiri disimpan sebagai netral.`
+      : face ? tr`Wajah netral disimpan.` : tr`Posisi berdiri disimpan. Wajah belum terlihat, jadi netralnya belum berubah.`);
   }
 }
 
@@ -723,10 +1101,10 @@ function calibrateSoon() {
   let left = S.legs && S.pose ? 5 : 0;
   if (!left) return calibrate();
   const tick = () => {
-    if (!tracker.stream) { countdown = 0; $('calBtn').textContent = 'Kalibrasi'; return; }
-    if (left === 0) { countdown = 0; $('calBtn').textContent = 'Kalibrasi'; calibrate(); return; }
-    $('calBtn').textContent = `Kalibrasi dalam ${left}`;
-    toast(`Berdiri tegak, wajah santai, lihat kamera. ${left}`);
+    if (!tracker.stream) { countdown = 0; setLabel('calBtn', tr`Kalibrasi`); return; }
+    if (left === 0) { countdown = 0; setLabel('calBtn', tr`Kalibrasi`); calibrate(); return; }
+    setLabel('calBtn', tr`Kalibrasi dalam ${left}`);
+    toast(tr`Berdiri tegak, wajah santai, lihat kamera. ${left}`);
     left--;
     countdown = setTimeout(tick, 1000);
   };
@@ -738,48 +1116,362 @@ function describeTracking() {
   if (!tracker.stream || !tracker.live) return;
   const s = motion.seen;
   const on = [];
-  if (s && motion.target?.face) on.push('wajah');
-  if (s?.body) on.push(s.torso ? 'badan' : 'bahu');
+  if (s && motion.target?.face) on.push(tr`wajah`);
+  if (s?.body) on.push(s.torso ? tr`badan` : tr`bahu`);
   const count = (o, one, two) => { const n = Object.values(o ?? {}).filter(Boolean).length; if (n) on.push(n === 2 ? two : one); };
   if (s) {
-    count(s.arms, 'satu lengan', 'dua lengan');
-    count(s.hands, 'jari satu tangan', 'jari dua tangan');
-    count(s.legs, 'satu kaki', 'dua kaki');
+    count(s.arms, tr`satu lengan`, tr`dua lengan`);
+    count(s.hands, tr`jari satu tangan`, tr`jari dua tangan`);
+    count(s.legs, tr`satu kaki`, tr`dua kaki`);
   }
-  $('trackInfo').textContent = on.length ? `Terlacak: ${on.join(', ')}.` : 'Belum ada orang yang terlihat kamera.';
+  $('trackInfo').textContent = on.length ? tr`Terlacak: ${on.join(LANG === 'ja' || LANG === 'zh' ? '、' : ', ')}.` : tr`Belum ada orang yang terlihat kamera.`;
 }
 
 function updatePip() {
-  $('pip').hidden = !(tracker.stream && S['pip-on']);
+  // Selama Swap, pratinjau kamera disembunyikan supaya wajah tidak ikut terekam dari layar.
+  $('pip').hidden = !(tracker.stream && S['pip-on'] && !swap.on);
+  $('guideCam').hidden = swap.on;
   $('pip').classList.toggle('mirror', S.mirror);
+  $('pip').style.setProperty('--pip', `${S.pipSize}px`);
+  $('near').hidden = !S.faceZoom;
+  if (!S.faceZoom || $('pip').hidden) $('near').classList.add('lost');
 }
 
-const HAND_LINES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
-const BODY_LINES = [[27, 29], [29, 31], [28, 30], [30, 32], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
-function drawOverlay(r) {
-  if ($('pip').hidden) return;
-  const c = $('overlay');
-  if (c.width !== video.videoWidth) { c.width = video.videoWidth; c.height = video.videoHeight; }
+/** Samakan ukuran kanvas dengan ukuran tampilnya, supaya garisnya tajam dan tidak ikut mengecil. */
+function fitCanvas(c) {
+  const [w, h] = [c.clientWidth, c.clientHeight].map((v) => Math.round(v * devicePixelRatio));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   const g = c.getContext('2d');
-  g.clearRect(0, 0, c.width, c.height);
-  g.fillStyle = g.strokeStyle = '#ffb454';
-  g.lineWidth = 4;
-  for (const [x, y] of r.face?.points ?? []) g.fillRect(x * c.width - 1.5, y * c.height - 1.5, 3, 3);
-  for (const [a, b] of r.pose ? BODY_LINES : []) {
-    const p = r.pose.image;
-    if (Math.min(p[a].visibility, p[b].visibility) < 0.5) continue;
-    g.beginPath(); g.moveTo(p[a].x * c.width, p[a].y * c.height); g.lineTo(p[b].x * c.width, p[b].y * c.height); g.stroke();
-  }
-  g.strokeStyle = '#6fe0c8';
-  g.lineWidth = 3;
-  for (const h of Object.values(r.hands)) {
-    g.beginPath();
-    for (const [a, b] of HAND_LINES) {
-      g.moveTo(h.image[a].x * c.width, h.image[a].y * c.height);
-      g.lineTo(h.image[b].x * c.width, h.image[b].y * c.height);
+  g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+function drawOverlay(r) {
+  const near = r.face?.near;
+  if (!$('pip').hidden) {
+    const [g, W, H] = fitCanvas($('overlay'));
+    const unit = devicePixelRatio;
+    if (r.pose) drawBody(g, r.pose.image, W, H, unit);
+    for (const h of Object.values(r.hands)) drawHand(g, h.image, W, H, unit);
+    if (r.face) drawFace(g, r.face.points.map(([x, y]) => [x * W, y * H]), tracker.mesh, unit);
+    $('near').classList.toggle('lost', !near);
+    if (near && !$('near').hidden) {
+      const [n, w, h] = fitCanvas($('nearView'));
+      n.drawImage(near.image, 0, 0, w, h);
+      drawFace(n, r.face.points.map(([x, y]) => [((x - near.x) / near.w) * w, ((y - near.y) / near.h) * h]), tracker.mesh, unit);
     }
-    g.stroke();
   }
+  if (guide.on) guide.draw(r);
+  near?.image.close();
+}
+
+/* ---------- Kalibrasi terpandu ---------- */
+
+const GUIDE = {
+  neutral: [tr`Wajah santai`, tr`Lihat lurus ke kamera, mulut tertutup, jangan tersenyum dulu.`],
+  left: [tr`Tutup mata kiri`, tr`Mata kanan tetap terbuka. Tahan sampai terdengar bunyi. Kalau sulit, lewati saja.`],
+  right: [tr`Tutup mata kanan`, tr`Mata kiri tetap terbuka. Tahan sampai terdengar bunyi. Kalau sulit, lewati saja.`],
+  both: [tr`Tutup kedua mata`, tr`Pejamkan seperti biasa dan tahan sampai terdengar bunyi.`],
+  mouth: [tr`Buka mulut lebar`, tr`Seperti mengucapkan A panjang. Tahan sampai terdengar bunyi.`],
+  smile: [tr`Senyum lebar`, tr`Tahan senyumnya sampai terdengar bunyi.`],
+  brow: [tr`Angkat alis`, tr`Seperti sedang kaget. Tahan sampai terdengar bunyi.`],
+  body: [tr`Berdiri tegak`, tr`Mundur sampai kepala dan kaki terlihat kamera, lengan santai di samping badan.`],
+};
+const GUIDE_RESULT = { blinkGain: tr`Kepekaan kedip`, linkBlink: tr`Kedua mata berkedip bersamaan`, mouthGain: tr`Bukaan mulut`, smileGain: tr`Kekuatan senyum`, browGain: tr`Gerak alis` };
+const GUIDE_WEAK = { both: tr`Kedipan kurang terbaca. Coba tambah cahaya dari depan.`, wink: tr`Kedip satu mata tidak terbaca, jadi kedua mata dibuat berkedip bersamaan.`, mouth: tr`Mulut kurang terbaca, setelannya tidak diubah.`, smile: tr`Senyum kurang terbaca, setelannya tidak diubah.`, brow: tr`Alis kurang terbaca, setelannya tidak diubah.` };
+const guide = {
+  on: false, timer: 0, steps: [], i: 0, t: 0, got: {}, before: null, beeper: null,
+  get step() { return this.steps[this.i]; },
+  get ready() { return this.step === 'body' ? 5000 : 1600; },
+  async open() {
+    if (this.on) return;
+    if (!tracker.stream) await startCamera();
+    if (!tracker.stream) return; // pesannya sudah ditampilkan
+    this.before = Object.fromEntries(['calibration', ...Object.keys(GUIDE_RESULT)].map((k) => [k, structuredClone(S[k])]));
+    this.begin();
+    $('guideDlg').showModal();
+  },
+  begin() {
+    Object.assign(this, { on: true, steps: stepsFor(S.legs && S.pose), i: 0, t: 0, got: {}, last: performance.now() });
+    for (const [id, hide] of [['guideCam', 0], ['guideBar', 0], ['guideSkip', 0], ['guideCancel', 0], ['guideDone', 1], ['guideAgain', 1], ['guideClose', 1]]) $(id).hidden = Boolean(hide);
+    $('guideCam').classList.toggle('mirror', S.mirror);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.tick(), 60);
+    this.paint();
+  },
+  paint(missing = '') {
+    const [title, text] = GUIDE[this.step];
+    const put = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
+    put('guideStep', tr`Langkah ${this.i + 1} dari ${this.steps.length}`);
+    put('guideTitle', title);
+    put('guideText', missing || text);
+    $('guideBar').style.setProperty('--v', `${Math.max(0, (this.t - this.ready) / 2400) * 100}%`);
+  },
+  tick() {
+    const now = performance.now();
+    const dt = Math.min(now - this.last, 200);
+    this.last = now;
+    const body = this.step === 'body';
+    const seen = body ? tracker.lastBody : tracker.lastFace;
+    const gap = seen ? now - seen.at : Infinity;
+    const lost = gap > 1000;
+    // Langkah hanya maju selagi wajah atau badan benar-benar terlihat.
+    if (!lost) this.t += dt; else if (gap > 2000 && this.t > this.ready) { this.t = this.ready; delete this.got[this.step]; }
+    this.paint(lost && now - (seen?.at ?? 0) > 1500 ? (body ? tr`Badan belum terlihat utuh. Mundur sedikit, atau lewati langkah ini.` : tr`Wajah belum terlihat kamera.`) : '');
+    if (this.t < this.ready + 2400) return;
+    if (this.step === 'neutral') calibrate(true);
+    if (body) { S.calibration = { ...S.calibration, tilt: tracker.lastBody.tilt }; tracker.bodyBase = tracker.lastBody; save(); }
+    this.beep();
+    this.next();
+  },
+  sample(face) {
+    if (!this.on || this.t < this.ready || this.step === 'body') return;
+    const c = S.calibration;
+    const f = solveFace(face.shapes, {}, { metrics: face.metrics, neutral: c?.shapes ? { shapes: c.shapes, metrics: c.metrics } : null });
+    (this.got[this.step] ??= []).push({ eyes: { ...motion.eyes.raw }, open: f.open, smile: f.smile, brow: f.detail.browUp });
+  },
+  next() {
+    this.i++;
+    this.t = 0;
+    if (this.i < this.steps.length) this.paint(); else this.finish();
+  },
+  finish() {
+    clearInterval(this.timer);
+    this.on = false;
+    const { set, weak } = analyse(this.got);
+    setControls(set);
+    const row = (a, b, cls = '') => {
+      const li = Object.assign(document.createElement('li'), { className: cls });
+      li.append(Object.assign(document.createElement('span'), { textContent: a }), Object.assign(document.createElement('b'), { textContent: b }));
+      return li;
+    };
+    const rows = Object.entries(set).map(([k, v]) => row(GUIDE_RESULT[k], k === 'linkBlink' ? (v ? tr`Ya` : tr`Tidak`) : `${Math.round(v * 100)}%`));
+    $('guideDone').replaceChildren(...rows, ...weak.map((k) => row(GUIDE_WEAK[k], '', 'weak')));
+    $('guideStep').textContent = '';
+    $('guideTitle').textContent = tr`Kalibrasi selesai`;
+    $('guideText').textContent = rows.length ? tr`Setelan ini langsung dipakai. Semuanya masih bisa diubah di tab Wajah.` : tr`Tidak ada setelan yang diubah.`;
+    for (const [id, hide] of [['guideCam', 1], ['guideBar', 1], ['guideSkip', 1], ['guideDone', 0], ['guideAgain', 0], ['guideClose', 0]]) $(id).hidden = Boolean(hide);
+    $('guideClose').focus();
+  },
+  stop() {
+    clearInterval(this.timer);
+    this.on = false;
+  },
+  cancel() {
+    if (this.before) setControls(this.before);
+    this.stop();
+    $('guideDlg').close();
+  },
+  /** Bunyi pendek, karena beberapa langkah dilakukan dengan mata tertutup. */
+  beep() {
+    const ctx = (this.beeper ??= new AudioContext());
+    const [o, g] = [ctx.createOscillator(), ctx.createGain()];
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.12, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    o.connect(g).connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + 0.26);
+  },
+  draw(r) {
+    const [g, w, h] = fitCanvas($('guideView'));
+    const k = Math.max(w / video.videoWidth, h / video.videoHeight);
+    const [vw, vh] = [video.videoWidth * k, video.videoHeight * k];
+    const [x, y] = [(w - vw) / 2, (h - vh) / 2];
+    g.drawImage(video, x, y, vw, vh);
+    if (r.face) drawFace(g, r.face.points.map((p) => [x + p[0] * vw, y + p[1] * vh]), tracker.mesh, devicePixelRatio);
+  },
+};
+$('guideBtn').onclick = () => guide.open();
+$('guideSkip').onclick = () => { delete guide.got[guide.step]; guide.next(); };
+$('guideCancel').onclick = () => guide.cancel();
+$('guideAgain').onclick = () => guide.begin();
+$('guideClose').onclick = () => $('guideDlg').close();
+$('guideDlg').addEventListener('cancel', (e) => { if (guide.on) { e.preventDefault(); guide.cancel(); } });
+
+/* ---------- Gerakan siap pakai ---------- */
+
+const motionCache = new Map(); // berkas -> gerakan yang sudah dibaca
+const motionList = () => [...BUILTIN.map(([id, name]) => ({ id, name })), ...S.motions.map((m) => ({ id: m.path, name: m.name, file: true }))];
+let motionShown = null;
+function paintMotions() {
+  motionShown = motion.player.id;
+  $('motionStop').hidden = !motionShown;
+  $('motionTiles').replaceChildren(...motionList().map((m, i) => {
+    const b = document.createElement('button');
+    b.textContent = m.name;
+    b.title = i < 5 ? `${m.name} (${comboLabel(S.keys[`motion${i + 1}`])})` : m.name;
+    b.classList.toggle('on', m.id === motionShown);
+    b.setAttribute('aria-pressed', m.id === motionShown);
+    b.onclick = () => playMotion(m.id);
+    if (!m.file) return b;
+    const box = Object.assign(document.createElement('span'), { className: 'own' });
+    const x = Object.assign(document.createElement('button'), { textContent: '×' });
+    x.setAttribute('aria-label', tr`Hapus ${m.name}`);
+    x.onclick = () => {
+      const before = S.motions;
+      if (motion.player.id === m.id) motion.player.stop();
+      S.motions = before.filter((o) => o.path !== m.id);
+      save();
+      paintMotions();
+      toast(tr`${m.name} dihapus.`, { action: { label: tr`Urungkan`, run: () => { S.motions = before; save(); paintMotions(); $('toast').hidden = true; } } });
+    };
+    box.append(b, x);
+    return box;
+  }));
+}
+let motionSeq = 0;
+async function playMotion(id) {
+  const seq = ++motionSeq;
+  if (motion.player.id === id) { motion.player.stop(); return paintMotions(); }
+  if (!avatar) return toast(tr`Buka karakter dulu.`);
+  try {
+    let source = motionCache.get(id);
+    if (!source) {
+      source = BUILTIN.some(([b]) => b === id) ? builtinSource(id) : await loader.loadMotion(await kina.registerMotion(id));
+      motionCache.set(id, source);
+    }
+    if (seq !== motionSeq) return; // pengguna sudah memilih gerakan lain
+    motion.player.play(id, source);
+    paintMotions();
+  } catch (e) {
+    console.warn('Gerakan:', e);
+    const gone = /ENOENT/.test(String(e));
+    if (gone || !motionCache.has(id)) { S.motions = S.motions.filter((m) => m.path !== id); save(); paintMotions(); }
+    toast(gone ? tr`Berkas gerakan sudah tidak ada di tempatnya.` : tr`Gerakan tidak bisa dibuka: ${clean(e)}`, { error: true });
+  }
+}
+function addMotion(path) {
+  if (!S.motions.some((m) => m.path === path)) {
+    S.motions = [...S.motions, { path, name: path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') }];
+    save();
+    paintMotions();
+  }
+  if (motion.player.id !== path) return playMotion(path);
+}
+$('motionAdd').onclick = async () => { const f = await kina.openMotion(tr`Gerakan`); if (f) addMotion(f.path); };
+$('motionStop').onclick = () => { motion.player.stop(); paintMotions(); };
+
+/* ---------- Properti ---------- */
+
+const props = new PropRig(async (p) => {
+  const info = await kina.registerModel(p.path);
+  if (info.choices || info.ext === 'vroid') throw new Error(tr`Berkas ini tidak berisi benda 3D`);
+  return loader.loadObject(info);
+}, (root) => lights.attach(root));
+let propEdit = null;
+const propNow = () => S.props.find((p) => p.id === propEdit);
+/** Muat benda yang menyala, lalu pasang ke avatar. */
+async function applyProps() {
+  props.sync(S.props, S.propsOn);
+  paintProps();
+  await Promise.all(S.props.filter((p) => S.propsOn.includes(p.id)).map(async (p) => {
+    try { await props.ensure(p); } catch (e) {
+      console.warn('Properti:', e);
+      setProps(S.propsOn.filter((id) => id !== p.id));
+      toast(/ENOENT/.test(String(e)) ? tr`Berkas ${p.name} sudah tidak ada di tempatnya.` : tr`${p.name} tidak bisa dibuka: ${explain(e)}`, { error: true });
+    }
+  }));
+  props.sync(S.props, S.propsOn);
+}
+function setProps(on) {
+  S.propsOn = on;
+  save();
+  props.sync(S.props, S.propsOn);
+  paintProps();
+}
+function toggleProp(p) {
+  const on = S.propsOn.includes(p.id);
+  propEdit = on ? null : p.id;
+  S.propsOn = on ? S.propsOn.filter((id) => id !== p.id) : [...S.propsOn, p.id];
+  save();
+  return applyProps();
+}
+const PROP_FIELD = { propPlace: 'place', propX: 'x', propY: 'y', propZ: 'z', propRX: 'rx', propRY: 'ry', propRZ: 'rz' };
+function paintProps() {
+  $('propTiles').replaceChildren(...S.props.map((p) => {
+    const on = S.propsOn.includes(p.id);
+    // Yang menyala tetapi belum dipilih: klik pertama membuka pengaturannya.
+    const b = mediaTile(p.name, p.thumb, on, () => { if (on && propEdit !== p.id) { propEdit = p.id; paintProps(); } else toggleProp(p); });
+    b.classList.toggle('off', !on);
+    return b;
+  }));
+  $('propAdd').disabled = S.props.length >= MAX_PROPS;
+  const p = S.propsOn.includes(propEdit) ? propNow() : null;
+  $('propEdit').hidden = !p;
+  if (!p) return;
+  $('propName').textContent = p.name;
+  for (const [id, key] of Object.entries(PROP_FIELD)) $(id).value = p[key];
+  $('propSize').value = Math.log2(p.size);
+  for (const el of $('propEdit').querySelectorAll('input[type=range]')) syncRange(el);
+}
+const changeProp = (change) => {
+  S.props = S.props.map((p) => (p.id === propEdit ? { ...p, ...change } : p));
+  save();
+  props.put(propNow());
+};
+$('propPlace').append(...PLACES.map(([id, name]) => new Option(name, id)));
+for (const [id, key] of Object.entries(PROP_FIELD)) $(id).addEventListener(id === 'propPlace' ? 'change' : 'input', (e) => {
+  changeProp({ [key]: id === 'propPlace' ? e.target.value : Number(e.target.value) });
+  if (id !== 'propPlace') syncRange(e.target);
+});
+$('propSize').addEventListener('input', (e) => { changeProp({ size: 2 ** Number(e.target.value) }); syncRange(e.target); });
+$('propReset').onclick = () => { changeProp(PROP_ZERO); paintProps(); };
+$('propDelete').onclick = () => {
+  const [before, on, p] = [S.props, S.propsOn, propNow()];
+  S.props = before.filter((o) => o !== p);
+  props.drop(p.id);
+  setProps(on.filter((id) => id !== p.id));
+  toast(tr`${p.name} dihapus.`, { action: { label: tr`Urungkan`, run: () => { S.props = before; S.propsOn = on; save(); applyProps(); $('toast').hidden = true; } } });
+};
+async function addProp(path) {
+  try {
+    const info = await kina.registerModel(path);
+    if (info.choices) return showChoices(info, addProp);
+    const p = { id: crypto.randomUUID(), path: info.path, name: info.name.replace(/\.[^.]+$/, ''), thumb: '', place: 'rightHand', ...PROP_ZERO };
+    await props.ensure(p);
+    p.thumb = props.thumb(p.id, renderer);
+    renderer.render(scene, camera);
+    S.props = [...S.props, p];
+    await toggleProp(p);
+    if (!avatar) toast(tr`Properti akan terpasang setelah karakter dibuka.`);
+  } catch (e) {
+    console.warn('Properti:', e);
+    toast(tr`Properti tidak bisa dibuka: ${explain(e)}`, { error: true });
+  }
+}
+$('propAdd').onclick = async () => {
+  try {
+    const info = await kina.openModel(tr`Benda 3D`);
+    if (!info) return;
+    if (info.choices) showChoices(info, addProp); else await addProp(info.path);
+  } catch (e) { toast(clean(e), { error: true }); }
+};
+
+/* ---------- Isyarat tangan ---------- */
+
+function paintGestures() {
+  $('gestureList').hidden = !S.gestures;
+  $('gestureList').replaceChildren(...GESTURES.map(([id, name]) => {
+    const l = document.createElement('label');
+    const s = document.createElement('select');
+    s.dataset.gesture = id;
+    const group = (label, items) => {
+      const g = Object.assign(document.createElement('optgroup'), { label });
+      g.append(...items.map(([v, t]) => new Option(t, v)));
+      return items.length ? [g] : [];
+    };
+    s.append(new Option(tr`Tidak dipakai`, ''),
+      ...group(tr`Ekspresi`, EMOTIONS.map((e) => [`emotion:${e}`, EMOTION_LABEL[e]])),
+      ...group(tr`Gerakan`, motionList().map((m) => [`motion:${m.id}`, m.name])),
+      ...group(tr`Adegan`, S.scenes.map((x) => [`scene:${x.id}`, x.name])),
+      ...group(tr`Properti`, S.props.map((x) => [`prop:${x.id}`, x.name])),
+      ...group(tr`Lainnya`, ACTIONS.filter(([k]) => ['light', 'photo', 'rec'].includes(k)).map(([k, t]) => [k, t])));
+    s.value = S.gestureMap[id];
+    if (s.selectedIndex < 0) s.value = '';
+    s.onchange = () => { S.gestureMap = { ...S.gestureMap, [id]: s.value }; save(); };
+    l.append(name, s);
+    return l;
+  }));
 }
 
 /* ---------- Audio ---------- */
@@ -812,10 +1504,12 @@ const audio = {
   },
 };
 async function applyMouthSource() {
-  if (S.mouthSource === 'camera') { if (!rec.active) audio.close(); return; }
+  const forLight = S.vlight && S.vlEffect === 'sound';
+  if (S.mouthSource === 'camera' && !forLight) { if (!rec.active) audio.close(); return; }
   try { await audio.open(); listDevices(); } catch {
     S.mouthSource = $('mouthSource').value = 'camera';
-    toast('Mikrofon tidak bisa dibuka.', { error: true });
+    if (forLight) { S.vlEffect = $('vlEffect').value = 'none'; $('vlHint').hidden = true; }
+    toast(tr`Mikrofon tidak bisa dibuka.`, { error: true });
   }
 }
 
@@ -826,7 +1520,11 @@ async function startVcam() {
   $('vcamBtn').disabled = true;
   try {
     if (!(await kina.vcamInstalled())) {
-      toast('Driver kamera virtual belum ada. Pasang OBS Studio dari obsproject.com, lalu coba lagi.', { error: true });
+      toast(tr`Driver kamera virtual belum ada. Pasang OBS Studio dari obsproject.com, lalu coba lagi.`, { error: true });
+      return;
+    }
+    if (S.bg === 'camera' && isOwnCamera($('bgCamera').value)) {
+      toast(tr`OBS Virtual Camera sedang menjadi latar, jadi KiraKina tidak bisa mengirim lewat kamera yang sama. Ganti kamera latar dulu.`, { error: true });
       return;
     }
     await kina.vcamStart(out.w, out.h, Number(S.fps));
@@ -834,7 +1532,7 @@ async function startVcam() {
     vcam.on = true;
     vcam.last = 0;
   } catch (e) {
-    toast(/IN_USE/.test(String(e)) ? 'Kamera virtual sedang dipakai OBS. Klik Stop Virtual Camera di OBS dulu.' : `Kamera virtual gagal: ${clean(e)}`, { error: true });
+    toast(/IN_USE/.test(String(e)) ? tr`Kamera virtual sedang dipakai OBS. Klik Stop Virtual Camera di OBS dulu.` : tr`Kamera virtual gagal: ${clean(e)}`, { error: true });
   } finally {
     $('vcamBtn').disabled = false;
     updateOutputUi();
@@ -855,12 +1553,12 @@ async function pushVcam(now) {
   if (bytes && vcam.on && kina.vcamSend(bytes)) vcam.sent++;
 }
 function updateOutputUi() {
-  $('vcamBtn').textContent = vcam.on ? 'Hentikan kamera virtual' : 'Mulai kamera virtual';
+  setLabel('vcamBtn', vcam.on ? tr`Hentikan kamera virtual` : tr`Mulai kamera virtual`);
   $('vcamBtn').classList.toggle('on', vcam.on);
   $('vcamInfo').textContent = vcam.on
-    ? 'Pilih "OBS Virtual Camera" sebagai kamera di Zoom, Meet, Discord, TikTok LIVE Studio, atau OBS.'
-    : 'Kamera virtual muncul di aplikasi lain dengan nama "OBS Virtual Camera".';
-  if (vcam.on && S.bg === 'transparent') $('vcamInfo').textContent += ' Latar transparan dikirim sebagai layar hijau.';
+    ? tr`Pilih "OBS Virtual Camera" sebagai kamera di Zoom, Meet, Discord, TikTok LIVE Studio, atau OBS.`
+    : tr`Kamera virtual muncul di aplikasi lain dengan nama "OBS Virtual Camera".`;
+  if (vcam.on && S.bg === 'transparent') $('vcamInfo').textContent += ` ${tr`Latar transparan dikirim sebagai layar hijau.`}`;
   $('resolution').disabled = $('fps').disabled = vcam.on || rec.active;
 }
 
@@ -889,9 +1587,9 @@ async function startRecording() {
     r.ondataavailable = (e) => {
       if (!e.data.size) return;
       chain = chain.then(async () => kina.recChunk(id, new Uint8Array(await e.data.arrayBuffer())))
-        .catch((err) => { toast(`Rekaman gagal ditulis: ${clean(err)}`, { error: true }); if (r.state !== 'inactive') r.stop(); });
+        .catch((err) => { toast(tr`Rekaman gagal ditulis: ${clean(err)}`, { error: true }); if (r.state !== 'inactive') r.stop(); });
     };
-    r.onerror = (e) => toast(`Rekaman berhenti: ${e.error?.message ?? 'kesalahan encoder'}`, { error: true });
+    r.onerror = (e) => toast(tr`Rekaman berhenti: ${e.error?.message ?? tr`kesalahan encoder`}`, { error: true });
     r.onstop = async () => {
       await chain;
       stream.getTracks().forEach((t) => t.stop());
@@ -899,18 +1597,18 @@ async function startRecording() {
       rec.active = false;
       rec.last = file;
       $('recBtn').classList.remove('on');
-      $('recBtn').textContent = 'Rekam';
+      setLabel('recBtn', tr`Rekam`);
       updateOutputUi();
       applyMouthSource();
-      toast('Rekaman disimpan di folder Videos.', { action: { label: 'Tampilkan', run: () => kina.reveal(file) } });
+      toast(tr`Rekaman disimpan di folder Videos.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
     };
     r.start(1000);
     Object.assign(rec, { active: true, recorder: r, track, last: 0, started: performance.now() });
     $('recBtn').classList.add('on');
     updateOutputUi();
-    if (!withMic) toast('Merekam tanpa suara karena mikrofon tidak bisa dibuka.');
+    if (!withMic) toast(tr`Merekam tanpa suara karena mikrofon tidak bisa dibuka.`);
   } catch (e) {
-    toast(`Rekaman gagal dimulai: ${clean(e)}`, { error: true });
+    toast(tr`Rekaman gagal dimulai: ${clean(e)}`, { error: true });
   } finally { rec.starting = false; }
 }
 const clock = (ms) => {
@@ -923,10 +1621,140 @@ function takePhoto() {
   canvas.toBlob(async (blob) => {
     try {
       const file = await kina.saveImage(new Uint8Array(await blob.arrayBuffer()));
-      toast('Foto disimpan di folder Pictures.', { action: { label: 'Tampilkan', run: () => kina.reveal(file) } });
-    } catch (e) { toast(`Foto gagal disimpan: ${clean(e)}`, { error: true }); }
+      toast(tr`Foto disimpan di folder Pictures.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
+    } catch (e) { toast(tr`Foto gagal disimpan: ${clean(e)}`, { error: true }); }
   }, 'image/png');
 }
+
+/* ---------- Adegan ---------- */
+
+let activeScene = null;
+let sceneSeq = 0;
+function snapScene() {
+  renderer.render(scene, camera); // kanvas hanya berisi gambar tepat setelah digambar
+  const c = Object.assign(document.createElement('canvas'), { width: 192, height: 108 });
+  const k = Math.max(192 / out.w, 108 / out.h);
+  const g = c.getContext('2d');
+  g.fillStyle = '#444';
+  g.fillRect(0, 0, 192, 108);
+  g.drawImage(canvas, (192 - out.w * k) / 2, (108 - out.h * k) / 2, out.w * k, out.h * k);
+  return captureScene({ ...S, bgCamera: S.bg === 'camera' ? $('bgCamera').value : S.bgCamera }, {
+    model: current && { path: current.path, name: current.name }, eye: camera.position.toArray(), target: controls.target.toArray(), emotion, thumb: c.toDataURL('image/jpeg', 0.75),
+  });
+}
+function paintScenes() {
+  const on = S.scenes.find((s) => s.id === activeScene);
+  $('sceneTiles').replaceChildren(...S.scenes.map((s) => mediaTile(s.name, s.thumb, s === on, () => applyScene(s))));
+  $('sceneEdit').hidden = !on;
+  if (on && document.activeElement !== $('sceneName')) $('sceneName').value = on.name;
+  $('sceneSave').disabled = S.scenes.length >= MAX_SCENES;
+}
+async function applyScene(s) {
+  const seq = ++sceneSeq;
+  const show = () => {
+    if (seq !== sceneSeq) return;
+    setControls(lookOf(s));
+    applyProps();
+    applyBackground();
+    applyLightSource();
+    updateOutputUi();
+    camera.position.fromArray(s.eye);
+    controls.target.fromArray(s.target);
+    controls.update();
+    if (emotion !== (s.emotion ?? null) && (!s.emotion || avatar?.emotions.includes(s.emotion))) toggleEmotion(s.emotion ?? emotion);
+    activeScene = s.id;
+    paintScenes();
+  };
+  if (!s.model || s.model.path === current?.path) return show();
+  let swapped = false;
+  await openPath(s.model.path, () => { swapped = true; });
+  // Karakter gagal dibuka: latar dan cahayanya tetap dipakai.
+  if (swapped || seq === sceneSeq) show();
+}
+$('sceneSave').onclick = () => {
+  const s = { id: crypto.randomUUID(), name: freeName(S.scenes), ...snapScene() };
+  S.scenes = [...S.scenes, s];
+  activeScene = s.id;
+  save();
+  paintScenes();
+};
+const editScene = (change) => {
+  S.scenes = S.scenes.map((s) => (s.id === activeScene ? { ...s, ...change } : s));
+  save();
+  paintScenes();
+};
+$('sceneUpdate').onclick = () => { editScene(snapScene()); toast(tr`Adegan diperbarui.`); };
+$('sceneName').oninput = (e) => { if (e.target.value.trim()) editScene({ name: e.target.value.trim() }); };
+$('sceneName').onblur = paintScenes;
+$('sceneDelete').onclick = () => {
+  const [before, name] = [S.scenes, S.scenes.find((s) => s.id === activeScene)?.name];
+  S.scenes = before.filter((s) => s.id !== activeScene);
+  activeScene = null;
+  save();
+  paintScenes();
+  toast(tr`${name} dihapus.`, { action: { label: tr`Urungkan`, run: () => { S.scenes = before; save(); paintScenes(); $('toast').hidden = true; } } });
+};
+
+/* ---------- Pintasan global ---------- */
+
+let badKeys = [];
+let listening = null;
+async function applyKeys() {
+  badKeys = await kina.setKeys(S.globalKeys && !listening ? S.keys : {});
+  paintKeys();
+}
+function paintKeys() {
+  const count = Object.values(S.keys).filter(Boolean).length;
+  $('keysBtn').disabled = !S.globalKeys;
+  $('keysHint').textContent = !S.globalKeys ? tr`Sekarang tombol hanya bekerja saat jendela KiraKina aktif.`
+    : badKeys.length ? tr`${badKeys.length} tombol sudah dipakai aplikasi lain. Buka Atur tombol untuk menggantinya.`
+      : tr`${count} tombol siap. Contoh: ${comboLabel(S.keys.light || Object.values(S.keys).find(Boolean) || '')}.`;
+  const focus = document.activeElement?.dataset.key;
+  $('keysList').replaceChildren(...ACTIONS.map(([id, name]) => {
+    const row = document.createElement('div');
+    const b = document.createElement('button');
+    b.dataset.key = id;
+    b.textContent = listening === id ? tr`Tekan tombol…` : comboLabel(S.keys[id]);
+    b.setAttribute('aria-label', `${name}: ${b.textContent}`);
+    b.classList.toggle('listening', listening === id);
+    b.onclick = () => { listening = listening === id ? null : id; applyKeys(); };
+    row.append(Object.assign(document.createElement('span'), { textContent: name }), b);
+    if (badKeys.includes(id)) row.append(Object.assign(document.createElement('small'), { textContent: tr`Sudah dipakai aplikasi lain.` }));
+    return row;
+  }));
+  if (focus) $('keysList').querySelector(`[data-key=${focus}]`)?.focus();
+}
+$('keysDlg').addEventListener('keydown', (e) => {
+  if (!listening) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = listening;
+  const combo = e.key === 'Backspace' ? '' : e.key === 'Escape' ? S.keys[id] : comboOf(e);
+  if (combo === null) return; // tunggu sampai kombinasinya lengkap
+  listening = null;
+  S.keys = assign(S.keys, id, combo);
+  save();
+  applyKeys();
+  paintMotions();
+});
+$('keysDlg').addEventListener('close', () => { if (listening) { listening = null; applyKeys(); } });
+$('keysBtn').onclick = () => $('keysDlg').showModal();
+$('keysClose').onclick = () => $('keysDlg').close();
+$('keysReset').onclick = () => { listening = null; S.keys = KEY_DEFAULTS; save(); applyKeys(); };
+/** @param {string} id "scene2" menurut urutan, atau "scene:<id>" untuk satu yang pasti */
+function runAction(id) {
+  const [, kind, n, exact] = /^([a-z]+)(\d*)(?::(.+))?$/.exec(id ?? '') ?? [];
+  const from = (list) => (exact ? list.find((x) => x.id === exact) : list[n - 1]);
+  if (!kind) return;
+  if (kind === 'emotion') { const e = exact ?? avatar?.emotions[n - 1]; if (avatar?.emotions.includes(e)) toggleEmotion(e); }
+  else if (kind === 'scene') { const s = from(S.scenes); if (s) applyScene(s); }
+  else if (kind === 'motion') { const m = from(motionList()); if (m) playMotion(m.id); }
+  else if (kind === 'prop') { const p = from(S.props); if (p) toggleProp(p); }
+  else if (kind === 'light') setLight({ vlight: !S.vlight });
+  else if (kind === 'cal') { if (tracker.stream) calibrateSoon(); }
+  else $({ rec: 'recBtn', photo: 'photoBtn', cam: 'camBtn', vcam: 'vcamBtn' }[kind])?.click();
+}
+kina.onKey(runAction);
 
 /* ---------- Pemulihan ---------- */
 
@@ -936,20 +1764,23 @@ function takePhoto() {
  * cara paling pasti untuk membangun semuanya lagi; kamera dan siaran dilanjutkan otomatis.
  */
 let recovering = false;
+function rememberLive(why) {
+  sessionStorage.setItem('resume', JSON.stringify({
+    why, swap: swap.on, guide: guide.on, camera: tracker.wanted, vcam: vcam.on, recording: rec.active, eye: camera.position.toArray(), target: controls.target.toArray(),
+  }));
+}
 async function recover() {
   if (recovering) return;
   recovering = true;
   const now = Date.now();
   const past = JSON.parse(sessionStorage.getItem('recoveries') || '[]').filter((t) => now - t < 60000);
   if (past.length >= 3) {
-    toast('Kartu grafis terus terputus. Tutup aplikasi berat lain, lalu buka ulang KiraKina.', { error: true });
+    toast(tr`Kartu grafis terus terputus. Tutup aplikasi berat lain, lalu buka ulang KiraKina.`, { error: true });
     return;
   }
   sessionStorage.setItem('recoveries', JSON.stringify([...past, now]));
-  sessionStorage.setItem('resume', JSON.stringify({
-    camera: tracker.wanted, vcam: vcam.on, recording: rec.active, eye: camera.position.toArray(), target: controls.target.toArray(),
-  }));
-  toast('Kartu grafis terputus. Memulihkan…', { error: true });
+  rememberLive('gpu');
+  toast(tr`Kartu grafis terputus. Memulihkan…`, { error: true });
   if (rec.active) { // simpan dulu bagian yang sudah terekam
     rec.recorder.stop();
     for (let i = 0; i < 30 && rec.active; i++) await new Promise((r) => setTimeout(r, 100));
@@ -968,7 +1799,9 @@ async function resume() {
   for (let i = 0; i < 100 && !avatar; i++) await new Promise((r) => setTimeout(r, 100));
   camera.position.fromArray(saved.eye);
   controls.target.fromArray(saved.target);
-  toast(saved.recording ? 'Dipulihkan. Rekaman tadi sudah disimpan; klik Rekam untuk melanjutkan.' : 'Kartu grafis sempat terputus dan sudah dipulihkan.');
+  if (saved.swap) await setSwap(true);
+  if (saved.guide) guide.open(); // panduan terputus di tengah jalan: mulai lagi
+  if (saved.why === 'gpu') toast(saved.recording ? tr`Dipulihkan. Rekaman tadi sudah disimpan; klik Rekam untuk melanjutkan.` : tr`Kartu grafis sempat terputus dan sudah dipulihkan.`);
 }
 
 /** Pelacak yang tidak menjawab dimulai ulang tanpa mengganggu gambar. */
@@ -992,28 +1825,34 @@ function loop() {
   pumpTracking();
   const dt = Math.min(timer.getDelta(), 0.05);
   if (avatar) animate(dt, timer.getElapsed());
-  controls.update();
+  followLight(dt);
+  castShadows(swap.on && S.swapShadow);
+  updateLights(dt);
+  if (swap.on) placeSwap(dt); else controls.update();
+  camera.updateMatrixWorld();
+  lights.aim(camera);
   renderer.render(scene, camera);
   if (wantPhoto) { wantPhoto = false; takePhoto(); }
   const now = performance.now();
-  if (vcam.on) pushVcam(now).catch((e) => { stopVcam(); toast(`Kamera virtual berhenti: ${clean(e)}`, { error: true }); });
+  if (vcam.on) pushVcam(now).catch((e) => { stopVcam(); toast(tr`Kamera virtual berhenti: ${clean(e)}`, { error: true }); });
   if (rec.active && now - rec.last >= 1000 / Number(S.fps) - 2) {
     rec.last = Math.max(rec.last + 1000 / Number(S.fps), now - 1000 / Number(S.fps));
     rec.track.requestFrame();
   }
+  if (motion.player.id !== motionShown) paintMotions();
   frames++;
   if (now - statAt >= 1000) {
     const s = (now - statAt) / 1000;
-    const parts = [`Render ${Math.round(frames / s)} fps`];
-    if (tracker.stream) parts.push(`pelacakan ${Math.round(tracker.frames / s)} fps`);
-    if (vcam.on) parts.push(`kamera virtual ${Math.round(vcam.sent / s)} fps`);
+    const parts = [tr`Render ${Math.round(frames / s)} fps`];
+    if (tracker.stream) parts.push(tr`pelacakan ${Math.round(tracker.frames / s)} fps`);
+    if (vcam.on) parts.push(tr`kamera virtual ${Math.round(vcam.sent / s)} fps`);
     stats.render = frames / s; stats.track = tracker.frames / s; stats.vcam = vcam.sent / s;
     $('stats').textContent = parts.join(', ');
     describeTracking();
     watchTracker(now);
     frames = tracker.frames = vcam.sent = 0;
     statAt = now;
-    if (rec.active) $('recBtn').textContent = `Berhenti ${clock(now - rec.started)}`;
+    if (rec.active) setLabel('recBtn', tr`Berhenti ${clock(now - rec.started)}`);
   }
 }
 renderer.setAnimationLoop(() => { lastRaf = performance.now(); loop(); });
@@ -1036,8 +1875,10 @@ const bind = (id, after) => {
   const el = $(id);
   const prop = el.type === 'checkbox' ? 'checked' : 'value';
   if (el.options?.length || el.tagName !== 'SELECT') el[prop] = S[id];
+  if (el.type === 'range') syncRange(el);
   el.addEventListener(el.type === 'range' || el.type === 'color' ? 'input' : 'change', () => {
     S[id] = el.type === 'range' ? Number(el.value) : el[prop];
+    if (el.type === 'range') syncRange(el);
     save();
     after?.();
   });
@@ -1048,32 +1889,66 @@ bind('pose', sendConfig);
 bind('legs');
 bind('solid');
 bind('move');
-bind('pip-on', updatePip);
+for (const id of ['pip-on', 'faceZoom']) bind(id, () => { updatePip(); sendConfig(); });
+bind('pipSize', updatePip);
+const updateGrid = () => $('gridLines').classList.toggle('on', S.grid);
+bind('grid', updateGrid);
+updateGrid();
+bind('hairTouch');
+bind('hairSoft');
+bind('clothSway');
+bind('clothSoft');
+bind('idlePose');
+bind('swapSize');
+bind('swapY');
+bind('swapLight');
+bind('swapShadow');
+bind('swapStrict', () => { if (swap.on) { swap.plate.reset(); paintSwap(); if (S.swapStrict) captureBackground(); } });
+bind('motionLoop');
+bind('motionHead');
+bind('gestures', paintGestures);
+$('lang').append(...LANGS.map(([id, name]) => new Option(name, id)));
+$('lang').value = LANG;
+$('lang').onchange = (e) => {
+  if (rec.active) { e.target.value = LANG; return toast(tr`Hentikan rekaman dulu sebelum mengganti bahasa.`, { error: true }); }
+  S.lang = e.target.value;
+  localStorage.setItem('settings', JSON.stringify(S));
+  rememberLive('lang');
+  kina.vcamStop();
+  kina.reload();
+};
+bind('bgCamera', applyBackground);
+bind('bgMirror', applyBackground);
+bind('globalKeys', applyKeys);
 bind('poseModel', sendConfig);
-const showBreath = () => { $('breathRateText').textContent = `Kecepatan napas: ${S.breathRate} kali per menit`; };
 bind('breath');
-bind('breathRate', showBreath);
+bind('breathRate');
 bind('breathDepth');
-showBreath();
 for (const id of ['steady', 'smoothing', 'headGain', 'mouthGain', 'blinkGain', 'browGain', 'smileGain', 'fingerGain', 'linkBlink', 'autoSmile']) bind(id);
 bind('mouthSource', applyMouthSource);
 bind('mic', () => { if (!rec.active) { audio.close(); applyMouthSource(); } });
-bind('bg', () => { applyBackground(); updateOutputUi(); if (S.bg === 'image' && !bgTexture) $('bgImageBtn').click(); });
+bind('bg', () => { applyBackground(); updateOutputUi(); if (S.bg === 'image' && !S.bgImage && !S.bgFiles.length) $('bgImageBtn').click(); });
 bind('bgColor', applyBackground);
-bind('light', applyLight);
-bind('lightAngle', applyLight);
+bind('light');
+bind('lightAngle');
+const byHand = () => { S.vlPreset = $('vlPreset').value = 'custom'; save(); applyLightSource(); };
+bind('vlight', applyLightSource);
+bind('vlPreset', () => setLight(PRESETS[S.vlPreset] ?? {}));
+for (const id of ['vlLeft', 'vlRight', 'vlBack', 'vlLeftColor', 'vlRightColor', 'vlBackColor', 'vlBase', 'vlEffect']) bind(id, byHand);
+bind('vlSpeed');
+bind('vlBg');
 bind('resolution', () => { applyResolution(); shoot('half'); });
 bind('fps');
 bind('hands', sendConfig);
 
 for (const b of document.querySelectorAll('[data-act=open]')) {
-  b.onclick = async () => { try { await loadModel(await kina.openModel()); } catch (e) { toast(clean(e), { error: true }); } };
+  b.onclick = async () => { try { await loadModel(await kina.openModel(tr`Karakter 3D`)); } catch (e) { toast(clean(e), { error: true }); } };
 }
 $('recent').onchange = (e) => openPath(e.target.value);
 $('shots').onclick = (e) => e.target.dataset.shot && shoot(e.target.dataset.shot);
 $('bgImageBtn').onclick = async () => {
-  const f = await kina.openImage();
-  if (f) setBackgroundImage(f.path, f.url).catch(() => toast('Gambar tidak bisa dibuka.', { error: true }));
+  const f = await kina.openBackdrop(tr`Gambar atau video`);
+  if (f) useBackdrop(f.path);
 };
 $('camBtn').onclick = () => (tracker.stream ? stopCamera() : startCamera());
 $('calBtn').onclick = calibrateSoon;
@@ -1084,8 +1959,10 @@ $('vroidClose').onclick = () => $('vroidDlg').close();
 $('pickClose').onclick = () => $('pickDlg').close();
 
 addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || /^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if (e.repeat || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || e.target.matches?.('select, input:not([type=checkbox])')) return;
   if (e.key.toLowerCase() === 'c' && tracker.stream) calibrateSoon();
+  if (e.key.toLowerCase() === 'l') setLight({ vlight: !S.vlight });
+  if (e.key.toLowerCase() === 'g') $('grid').click();
   const n = Number(e.key);
   if (avatar && n >= 1 && n <= avatar.emotions.length) toggleEmotion(avatar.emotions[n - 1]);
 });
@@ -1095,21 +1972,28 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   $('stage').classList.remove('drop');
   const f = e.dataTransfer.files[0];
-  if (f) openPath(kina.pathForFile(f));
+  if (!f) return;
+  const path = kina.pathForFile(f);
+  if ([...IMAGES, ...VIDEOS].includes(extOf(path))) useBackdrop(path); else if (extOf(path) === 'vrma') addMotion(path); else openPath(path);
 });
 navigator.mediaDevices.addEventListener('devicechange', listDevices);
 
 applyResolution();
-applyLight();
+paintMotions();
+paintProps();
+paintGestures();
+$('tab-tracking').addEventListener('click', paintGestures); // daftar gerakan, adegan, dan properti bisa sudah berubah
+paintScenes();
+applyKeys();
 updateOutputUi();
 fillRecent();
 listDevices();
-applyMouthSource();
+applyLightSource(); // termasuk sumber suara
 if (S.recent[0]) openPath(S.recent[0].path);
 resume();
 
 // Untuk pengujian otomatis dan diagnosa lewat F12.
 window.kinaDebug = {
-  S, scene, camera, controls, stats, tracker, motion, vcam, rec, openPath, shoot, onTracking, calibrate, startCamera, stopCamera, startVcam, stopVcam,
-  startRecording, applyBackground, applyResolution, get avatar() { return avatar; },
+  S, scene, camera, renderer, controls, stats, tracker, motion, vcam, rec, openPath, shoot, onTracking, calibrate, startCamera, stopCamera, startVcam, stopVcam,
+  emotionLevel, swap, setSwap, playMotion, addMotion, addProp, props, applyProps, guide, runAction, startRecording, applyBackground, backdrop, useBackdrop, applyScene, kina, applyResolution, lights, setLight, PRESETS, ui, get avatar() { return avatar; },
 };

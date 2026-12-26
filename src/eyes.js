@@ -14,6 +14,7 @@ export class EyeTracker {
   reset() {
     this.at = -Infinity;
     this.eyes = Object.fromEntries(SIDES.map((s) => [s, { open: 0, rest: 0, value: 0, closedAt: -Infinity }]));
+    this.raw = { Left: 0, Right: 0 };
     this.wink = null; // sisi yang sedang mengedip sendiri
     this.pending = null;
   }
@@ -50,7 +51,8 @@ export class EyeTracker {
       if (!e.open) this.learn(e, open, raw, dt, 0);
       const lid = 1 - remap(open / (e.open * droop), 0.42, 0.82);
       const shape = remap(raw - e.rest - down * 0.15, 0.1, 0.5);
-      mix[s] = clamp((lid * 0.6 + shape * 0.4) * gain);
+      this.raw[s] = lid * 0.6 + shape * 0.4; // sebelum kepekaan, untuk kalibrasi terpandu
+      mix[s] = clamp(this.raw[s] * gain);
       this.learn(e, open, raw, dt, mix[s]);
     }
     // Mata di sisi jauh saat menoleh nyaris tidak terlihat kamera: ikuti mata yang dekat.

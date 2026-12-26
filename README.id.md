@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="KiraKina" width="128"></p>
+
 # KiraKina: 3D Character Studio
 
 [English](README.md) · [日本語](README.ja.md) · **Bahasa Indonesia** · [简体中文](README.zh-CN.md)
@@ -18,6 +20,15 @@
 - **Tangan:** tiga sendi per jari di kedua tangan, ditambah putaran pergelangan
 - **Seluruh tubuh:** pinggul, punggung, lengan, kaki, dan telapak, termasuk berputar 360°
 - **Gerak alami:** peredam getaran, napas otomatis, dan pencegah tangan menembus badan
+- **Rambut bereaksi pada sentuhan:** tangan dan jari menyibak rambut, pada karakter yang rambutnya bertulang. Rok, jubah, dan pita juga ikut berayun
+- **Latar dan adegan:** pakai gambar, video berulang, webcam, atau kamera virtual sebagai latar. Simpan karakter, latar, lampu, dan bidikan sebagai adegan, lalu berganti dengan satu klik
+- **Praktis saat live:** pintasan global yang bekerja walau aplikasi lain di depan, dan pose santai saat Anda meninggalkan kamera
+- **Tampilan aplikasi:** 6 tema, 16 font, warna aksen bebas, dan 3 ukuran teks
+- **Gerakan dan properti:** mainkan lambaian, tarian, atau berkas gerakan VRMA, FBX, dan GLB sendiri. Pasang mikrofon, topi, kacamata, atau benda 3D lain
+- **Kalibrasi terpandu dan isyarat tangan:** kepekaan disesuaikan dengan wajah Anda langkah demi langkah. Tanda V atau jempol bisa memicu ekspresi, gerakan, atau adegan
+- **Empat bahasa antarmuka:** Indonesia, Inggris, Jepang, dan China sederhana
+- **Mode Swap:** avatar menggantikan tubuh Anda di gambar kamera, di atas latar asli ruangan. Privasi ketat hanya menampilkan latar yang diambil saat bingkai kosong, cahaya avatar mengikuti kamera, dan geseran kecil kamera ikut diikuti
+- **Lampu virtual:** tiga lampu berwarna dengan 8 suasana, misalnya neon, konser, dan badai petir. Bisa juga mengikuti suara atau warna layar
 - **Keluaran:** kamera virtual, rekaman video, foto, serta latar hijau atau transparan
 
 ## Berkas yang didukung

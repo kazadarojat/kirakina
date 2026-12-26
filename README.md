@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="KiraKina" width="128"></p>
+
 # KiraKina: 3D Character Studio
 
 **English** · [日本語](README.ja.md) · [Bahasa Indonesia](README.id.md) · [简体中文](README.zh-CN.md)
@@ -18,6 +20,15 @@
 - **Hands:** three joints per finger on both hands, plus wrist rotation
 - **Full body:** hips, spine, arms, legs, and feet, including 360° turns
 - **Natural movement:** jitter reduction, automatic breathing, and a guard that keeps hands out of the body
+- **Hair that reacts to touch:** hands and fingers push the hair aside, on any character whose hair has bones. Skirts, capes, and ribbons sway too
+- **Backgrounds and scenes:** use an image, a looping video, a webcam, or a virtual camera as the background. Save the character, background, lights, and framing as a scene and switch in one click
+- **Hands-free details:** global shortcuts that work while another app is in front, and a relaxed pose when you leave the camera
+- **Your own look:** 6 themes, 16 fonts, any accent colour, and 3 text sizes
+- **Motions and props:** play a wave, a dance, or your own VRMA, FBX, or GLB motion, and attach a microphone, hat, glasses, or any 3D object
+- **Guided calibration and hand gestures:** fit the sensitivity to your face step by step, and trigger expressions, motions, or scenes with a V sign or a thumb up
+- **Four interface languages:** English, Japanese, Indonesian, and Simplified Chinese
+- **Swap mode:** the avatar takes your place in the camera picture, with your body removed from your real background. Strict privacy shows only a background captured while nobody is in the picture. Lighting follows your camera, and small camera movements are followed
+- **Virtual lighting:** three coloured lights with 8 moods such as neon, concert, and thunderstorm. They can also follow sound or the colours on your screen
 - **Output:** virtual camera, video recording, photos, and green screen or transparent backgrounds
 
 ## Supported files
@@ -39,12 +50,12 @@ Requires 64-bit Windows 10 or 11 and a webcam. The app is not code-signed yet, s
 
 ## How to use
 
-The app interface is currently in Indonesian only. Button names are shown as they appear in the app.
+The app follows your Windows language on first run. Change it in the **Look** tab.
 
-1. **Buka karakter** (Open character): choose a file, or drag it into the window.
-2. **Nyalakan kamera** (Turn on camera), look straight at the screen, then press **Kalibrasi** (Calibrate).
-3. **Mulai kamera virtual** (Start virtual camera), then select **OBS Virtual Camera** in Zoom, Discord, OBS, and other apps.
-4. **Rekam** (Record) saves to `Videos\KiraKina`. **Foto** (Photo) saves to `Pictures\KiraKina`.
+1. **Open character**: choose a file, or drag it into the window.
+2. **Turn on camera**, look straight at the screen, then press **Calibrate**.
+3. **Start virtual camera**, then select **OBS Virtual Camera** in Zoom, Discord, OBS, and other apps.
+4. **Record** saves to `Videos\KiraKina`. **Photo** saves to `Pictures\KiraKina`.
 
 The virtual camera needs [OBS Studio](https://obsproject.com) installed, but OBS does not have to be open.
 

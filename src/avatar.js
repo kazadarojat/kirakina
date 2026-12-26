@@ -7,8 +7,11 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { BodyShape } from './body-shape.js';
+import { HairPhysics } from './hair.js';
 import { ALL_BONES, guessBones } from './bone-map.js';
 import { matchTexture } from './texture-match.js';
+import { tr } from './i18n.js';
+import { ClipSource } from './motions.js';
 import { EMOTIONS, VISEMES, matchDetail, matchMorphs } from './face-map.js';
 
 const RAD = Math.PI / 180;
@@ -102,6 +105,7 @@ class VrmAvatar {
     this.lids = works('blinkLeft') && works('blinkRight') ? 'expression' : blinkLeft && blinkRight ? 'morph' : 'both';
     this.measureLegs();
     this.thumbRest = thumbDirections((b) => vrm.humanoid.getNormalizedBoneNode(b)?.getWorldPosition(new THREE.Vector3()));
+    this.hair = new HairPhysics(this, vrm.springBoneManager);
     this.shape = new BodyShape(this);
   }
 
@@ -170,28 +174,25 @@ class VrmAvatar {
   dispose() { disposeTree(this.root); }
 }
 
-/** Avatar FBX/GLB biasa: tulang ditebak dari nama lalu dinormalkan ke pose T. */
-class RigAvatar {
-  constructor(object, kind, override = {}) {
-    this.kind = kind;
-    this.title = '';
-    this.model = object;
+/** Rangka humanoid dari sebuah berkas: tulang ditebak dari nama lalu dinormalkan ke pose T. */
+export class RigBones {
+  /** @param {Record<string, object>|null} fixed peta tulang yang sudah pasti (VRMA) */
+  constructor(object, fixed = null) {
     this.root = new THREE.Group();
     this.root.add(object);
+    const own = [];
+    object.traverse((o) => own.push([o, o.position.clone(), o.quaternion.clone()]));
+    if (fixed) { this.map = fixed; this.root.updateMatrixWorld(true); } else { this.findBones(object, {}); this.orient(); this.toTPose(); }
+    this.captureRest();
+    this.restHips = this.pos('hips');
+    // Tulang yang tidak digerakkan berkas harus diam di pose asli berkasnya, bukan di pose T.
+    for (const [o, p, q] of own) { o.position.copy(p); o.quaternion.copy(q); }
+    this.root.updateMatrixWorld(true);
+  }
+
+  findBones(object, override) {
     const skinBones = new Set();
-    object.traverse((o) => {
-      o.frustumCulled = false;
-      if (o.isSkinnedMesh) o.skeleton.bones.forEach((b) => skinBones.add(b));
-    });
-
-    // Model game sering membawa mesh efek tanpa tekstur yang menutupi badan sebagai lapisan polos.
-    const meshes = [];
-    object.traverse((o) => { if (o.isMesh) meshes.push(o); });
-    const textured = (o) => [].concat(o.material).some((m) => m.map);
-    if (meshes.some(textured)) {
-      for (const o of meshes) if (!textured(o) && [o.name, ...[].concat(o.material).map((m) => m.name)].some((n) => /effect|avatar_default_mat/i.test(n))) o.visible = false;
-    }
-
+    object.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.bones.forEach((b) => skinBones.add(b)); });
     const nodes = [];
     const walk = (o, depth) => {
       if (o.isBone || skinBones.has(o) || (!skinBones.size && !o.isMesh && o !== object)) nodes.push({ name: o.name, depth, object: o });
@@ -211,17 +212,7 @@ class RigAvatar {
     }
     this.boneNames = Object.fromEntries(Object.entries(this.map).map(([b, o]) => [b, o.name]));
     this.bones = new Set(Object.keys(this.map));
-
-    this.orient();
-    this.fit();
-    this.toTPose();
-    this.captureRest();
-    this.matchFace();
-    this.shape = new BodyShape(this);
   }
-
-  node(bone) { return this.map[bone] ?? null; }
-  skinNode(bone) { return this.map[bone] ?? null; }
 
   pos(bone) {
     return this.map[bone]?.getWorldPosition(new THREE.Vector3()) ?? null;
@@ -249,19 +240,6 @@ class RigAvatar {
     const z = new THREE.Vector3().crossVectors(x, y);
     const m = new THREE.Matrix4().makeBasis(x, y, z).transpose();
     this.root.quaternion.setFromRotationMatrix(m);
-  }
-
-  /** Samakan tinggi (FBX biasanya cm) dan taruh kaki di lantai. */
-  fit() {
-    this.root.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.root, true);
-    const h = box.max.y - box.min.y;
-    if (!(h > 0) || !Number.isFinite(h)) return;
-    const s = HEIGHT / h;
-    const hips = this.pos('hips') ?? box.getCenter(new THREE.Vector3());
-    this.root.scale.setScalar(s);
-    this.root.position.set(-hips.x * s, -box.min.y * s, -hips.z * s);
-    this.root.updateMatrixWorld(true);
   }
 
   rotateWorld(node, q) {
@@ -306,6 +284,51 @@ class RigAvatar {
     this.thumbRest = thumbDirections((b) => this.pos(b));
     const [u, l, f] = ['leftUpperLeg', 'leftLowerLeg', 'leftFoot'].map((b) => this.pos(b));
     this.legLength = u && l && f ? [u.distanceTo(l), l.distanceTo(f)] : null;
+  }
+}
+
+/** Avatar FBX/GLB biasa. */
+class RigAvatar extends RigBones {
+  constructor(object, kind, override = {}) {
+    super(object, {}); // rangkanya dibaca di bawah, setelah ukurannya disamakan
+    this.findBones(object, override);
+    this.kind = kind;
+    this.title = '';
+    this.model = object;
+    object.traverse((o) => { o.frustumCulled = false; });
+
+    // Model game sering membawa mesh efek tanpa tekstur yang menutupi badan sebagai lapisan polos.
+    const meshes = [];
+    object.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const textured = (o) => [].concat(o.material).some((m) => m.map);
+    if (meshes.some(textured)) {
+      for (const o of meshes) if (!textured(o) && [o.name, ...[].concat(o.material).map((m) => m.name)].some((n) => /effect|avatar_default_mat/i.test(n))) o.visible = false;
+    }
+
+    this.orient();
+    this.fit();
+    this.toTPose();
+    this.captureRest();
+    this.matchFace();
+    this.hair = new HairPhysics(this);
+    this.cloth = new HairPhysics(this, null, { cloth: true });
+    this.shape = new BodyShape(this);
+  }
+
+  node(bone) { return this.map[bone] ?? null; }
+  skinNode(bone) { return this.map[bone] ?? null; }
+
+  /** Samakan tinggi (FBX biasanya cm) dan taruh kaki di lantai. */
+  fit() {
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.root, true);
+    const h = box.max.y - box.min.y;
+    if (!(h > 0) || !Number.isFinite(h)) return;
+    const s = HEIGHT / h;
+    const hips = this.pos('hips') ?? box.getCenter(new THREE.Vector3());
+    this.root.scale.setScalar(s);
+    this.root.position.set(-hips.x * s, -box.min.y * s, -hips.z * s);
+    this.root.updateMatrixWorld(true);
   }
 
   matchFace() {
@@ -356,8 +379,14 @@ class RigAvatar {
     this.setBone('rightEye', q);
   }
 
-  resetPhysics() {}
-  update() {}
+  resetPhysics() { this.hair.manager.reset(); this.cloth.manager.reset(); }
+  update(dt) {
+    this.hair.manager.update(dt);
+    const still = this.sway === false;
+    if (!still) this.cloth.manager.update(dt);
+    else if (!this.still) this.cloth.manager.reset(); // baru dimatikan: kembali ke bentuk asli
+    this.still = still;
+  }
   dispose() { disposeTree(this.root); }
 }
 
@@ -445,6 +474,35 @@ export class AvatarLoader {
       .setKTX2Loader(new KTX2Loader(this.manager).setTranscoderPath('app://kina/basis/').detectSupport(renderer))
       .setMeshoptDecoder(MeshoptDecoder)
       .register((parser) => new VRMLoaderPlugin(parser));
+  }
+
+  /** Isi berkas apa adanya, untuk properti. */
+  async loadObject(info) {
+    return info.ext === 'fbx' ? (await loadFbx(info.url, info)).object : (await this.gltf.loadAsync(info.url)).scene;
+  }
+
+  /** Gerakan dari VRMA, FBX, atau GLB. */
+  async loadMotion(info) {
+    if (info.ext === 'fbx') {
+      const object = await new FBXLoader(this.manager).loadAsync(info.url);
+      return this.motionFrom(new RigBones(object), object.animations);
+    }
+    const gltf = await this.gltf.loadAsync(info.url);
+    const ext = gltf.parser.json.extensions?.VRMC_vrm_animation;
+    if (!ext) return this.motionFrom(new RigBones(gltf.scene), gltf.animations);
+    const node = (i) => gltf.parser.getDependency('node', i);
+    const map = {};
+    for (const [bone, { node: i }] of Object.entries(ext.humanoid?.humanBones ?? {})) if (ALL_BONES.includes(bone)) map[bone] = await node(i);
+    const faces = {};
+    for (const [name, { node: i }] of Object.entries(ext.expressions?.preset ?? {})) if (EMOTIONS.includes(name)) faces[name] = await node(i);
+    return this.motionFrom(new RigBones(gltf.scene, map), gltf.animations, faces);
+  }
+
+  motionFrom(rig, clips, faces) {
+    const clip = [...clips].sort((a, b) => b.duration - a.duration)[0];
+    if (!clip?.tracks.length || !(clip.duration > 0)) throw new Error(tr`Berkas ini tidak berisi gerakan`);
+    if (!rig.map.hips || !['leftUpperArm', 'rightUpperArm', 'spine'].some((b) => rig.map[b])) throw new Error(tr`Tulang di berkas gerakan ini tidak dikenali`);
+    return new ClipSource(rig, clip, faces);
   }
 
   async load(url, ext, override, extra) {

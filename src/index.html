@@ -7,90 +7,279 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 1.5c1 6.200 3.300 8.500 9.500 9.500v2c-6.200 1-8.500 3.300-9.500 9.500-1-6.200-3.300-8.500-9.500-9.500v-2c6.200-1 8.500-3.300 9.500-9.500z"/></symbol>
+  <symbol id="i-character" viewBox="0 0 24 24"><circle cx="12" cy="7.500" r="4"/><path d="M4.500 21c.6-4.500 3.500-6.800 7.500-6.800s6.900 2.300 7.500 6.800"/></symbol>
+  <symbol id="i-tracking" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="8.500" r="1.700"/><path d="M8 12.500h8M12 12.500v2.500l-2 3M12 15l2 3"/></symbol>
+  <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.500 14.500c1.900 2.300 5.100 2.300 7 0M9 9.500v.5M15 9.500v.5"/></symbol>
+  <symbol id="i-scene" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.500 15c-1.800-1.300-3-3.300-3-5.500a6.500 6.500 0 0 1 13 0c0 2.200-1.200 4.200-3 5.500z"/></symbol>
+  <symbol id="i-output" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.800 16.200a6 6 0 0 1 0-8.400M16.200 7.800a6 6 0 0 1 0 8.400M4.900 19.100a10 10 0 0 1 0-14.200M19.100 4.900a10 10 0 0 1 0 14.200"/></symbol>
+  <symbol id="i-look" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.600-2.100-.6-1.700.4-2.900 2-2.900H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10z"/><path d="M7.500 12v.1M10 7.800v.1M14.800 7.800v.1"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6.500" width="12.500" height="11" rx="2"/><path d="m15.500 10.500 5.500-3v9l-5.500-3"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2.500v4M12 17.500v4M2.500 12h4M17.500 12h4"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7.500h3.500L9 5h6l1.500 2.500H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.300"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.500"/></symbol>
+</svg>
+
 <main id="stage">
-  <div id="frame"><canvas id="view"></canvas></div>
+  <div id="frame"><canvas id="view"></canvas><svg id="gridLines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M33.333 0V100M66.667 0V100M0 33.333H100M0 66.667H100"/><path d="M33.333 0V100M66.667 0V100M0 33.333H100M0 66.667H100"/></svg></div>
   <div id="welcome">
-    <p class="brand"><b>KiraKina</b> 3D Character Studio</p>
+    <img id="logo" src="logo.svg" alt="" width="96" height="96">
+    <p class="brand"><svg class="icon star" aria-hidden="true"><use href="#i-star"/></svg><b>KiraKina</b> 3D Character Studio</p>
     <h1>Pilih karakter 3D untuk mulai</h1>
-    <p>Buka berkas <b>.vrm</b>, <b>.vroid</b>, <b>.fbx</b>, <b>.glb</b>, <b>.gltf</b>, atau <b>.zip</b> yang berisi salah satunya. Bisa juga diseret ke sini.</p>
+    <p data-h>Buka berkas <b>.vrm</b>, <b>.vroid</b>, <b>.fbx</b>, <b>.glb</b>, <b>.gltf</b>, atau <b>.zip</b> yang berisi salah satunya. Bisa juga diseret ke sini.</p>
     <button class="primary" data-act="open">Buka karakter</button>
   </div>
   <div id="loading" hidden>Memuat karakter…</div>
-  <div id="pip" hidden><video id="video" muted playsinline></video><canvas id="overlay"></canvas></div>
+  <div id="pip" hidden><div class="cam"><video id="video" muted playsinline></video><canvas id="overlay"></canvas></div><div id="near" class="cam"><canvas id="nearView"></canvas></div></div>
   <div id="toast" role="status" aria-live="polite" hidden><span></span><button id="toastAction" hidden></button></div>
 </main>
 
-<aside>
-  <section>
-    <h2>Karakter</h2>
-    <div class="row"><button data-act="open" class="grow">Buka karakter</button><button id="bonesBtn" hidden>Peta tulang</button></div>
-    <p id="modelInfo" class="hint">Belum ada karakter.</p>
-    <label id="recentRow" hidden>Terakhir dibuka <select id="recent"></select></label>
-  </section>
+<nav id="tabs" role="tablist" aria-orientation="vertical" aria-label="Pengaturan">
+  <span id="tabMark" aria-hidden="true"></span>
+  <button role="tab" id="tab-character" data-tab="character" aria-controls="pane-character"><svg class="icon" aria-hidden="true"><use href="#i-character"/></svg>Karakter</button>
+  <button role="tab" id="tab-tracking" data-tab="tracking" aria-controls="pane-tracking"><svg class="icon" aria-hidden="true"><use href="#i-tracking"/></svg>Lacak</button>
+  <button role="tab" id="tab-face" data-tab="face" aria-controls="pane-face"><svg class="icon" aria-hidden="true"><use href="#i-face"/></svg>Wajah</button>
+  <button role="tab" id="tab-scene" data-tab="scene" aria-controls="pane-scene"><svg class="icon" aria-hidden="true"><use href="#i-scene"/></svg>Panggung</button>
+  <button role="tab" id="tab-output" data-tab="output" aria-controls="pane-output"><svg class="icon" aria-hidden="true"><use href="#i-output"/></svg>Keluaran</button>
+  <button role="tab" id="tab-look" data-tab="look" aria-controls="pane-look"><svg class="icon" aria-hidden="true"><use href="#i-look"/></svg>Tampilan</button>
+</nav>
 
-  <section>
-    <h2>Pelacakan</h2>
-    <label>Kamera <select id="camera"></select></label>
-    <p id="trackInfo" class="hint">Kamera belum aktif.</p>
-    <label class="check"><input type="checkbox" id="mirror"> Gerak seperti cermin</label>
-    <label class="check"><input type="checkbox" id="pose"> Lacak badan dan lengan</label>
-    <label class="check"><input type="checkbox" id="hands"> Lacak jari tangan</label>
-    <label class="check"><input type="checkbox" id="legs"> Lacak pinggul, kaki, dan telapak</label>
-    <label class="check"><input type="checkbox" id="move"> Ikuti langkah dan lompatan</label>
-    <label class="check"><input type="checkbox" id="solid"> Cegah tangan menembus badan</label>
-    <label class="check"><input type="checkbox" id="pip-on"> Tampilkan pratinjau kamera</label>
-    <label>Kualitas pelacakan badan <select id="poseModel"><option value="lite">Ringan</option><option value="full">Akurat</option></select></label>
-    <label class="range">Kehalusan gerak <input type="range" id="smoothing" min="0" max="1" step="0.05"></label>
-    <label class="range">Peredam getaran <input type="range" id="steady" min="0" max="1" step="0.05"></label>
-    <label class="range">Tekukan jari <input type="range" id="fingerGain" min="0.6" max="1.6" step="0.05"></label>
-    <label class="range">Kekuatan gerak kepala <input type="range" id="headGain" min="0.5" max="1.6" step="0.05"></label>
-  </section>
-
-  <section>
-    <h2>Wajah</h2>
-    <label>Gerak mulut dari <select id="mouthSource"><option value="camera">Kamera</option><option value="mic">Mikrofon</option><option value="both">Kamera dan mikrofon</option></select></label>
-    <label>Mikrofon <select id="mic"></select></label>
-    <label class="range">Bukaan mulut <input type="range" id="mouthGain" min="0.4" max="2.5" step="0.05"></label>
-    <label class="range">Kepekaan kedip <input type="range" id="blinkGain" min="0.5" max="2" step="0.05"></label>
-    <label class="range">Gerak alis <input type="range" id="browGain" min="0" max="2" step="0.05"></label>
-    <label class="range">Kekuatan senyum <input type="range" id="smileGain" min="0" max="2" step="0.05"></label>
-    <label class="check"><input type="checkbox" id="linkBlink"> Kedua mata berkedip bersamaan</label>
-    <label class="check"><input type="checkbox" id="autoSmile"> Senyum memicu ekspresi senang</label>
-    <div id="emotions" class="chips" aria-label="Ekspresi"></div>
-  </section>
-
-  <section>
-    <h2>Napas</h2>
-    <label class="check"><input type="checkbox" id="breath"> Bernapas otomatis</label>
-    <label class="range"><span id="breathRateText">Kecepatan napas</span> <input type="range" id="breathRate" min="6" max="40" step="1"></label>
-    <label class="range">Kedalaman napas <input type="range" id="breathDepth" min="0.3" max="2.5" step="0.1"></label>
-  </section>
-
-  <section>
-    <h2>Tampilan</h2>
-    <div class="row" id="shots"><button data-shot="face">Wajah</button><button data-shot="half">Setengah badan</button><button data-shot="full">Seluruh badan</button></div>
-    <label>Latar <select id="bg"><option value="color">Warna</option><option value="green">Layar hijau</option><option value="transparent">Transparan</option><option value="image">Gambar</option></select></label>
-    <label id="bgColorRow">Warna latar <input type="color" id="bgColor"></label>
-    <button id="bgImageBtn" hidden>Pilih gambar latar</button>
-    <label class="range">Cahaya <input type="range" id="light" min="0.2" max="2" step="0.05"></label>
-    <label class="range">Arah cahaya <input type="range" id="lightAngle" min="-90" max="90" step="5"></label>
-  </section>
-
-  <section>
-    <h2>Keluaran</h2>
-    <label>Resolusi <select id="resolution"><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="720x1280">720 × 1280 (vertikal)</option><option value="1080x1920">1080 × 1920 (vertikal)</option></select></label>
-    <label>Kecepatan <select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
-    <p id="vcamInfo" class="hint"></p>
-  </section>
+<aside id="panel">
+  <div id="pane-character" role="tabpanel" aria-labelledby="tab-character" hidden>
+    <section>
+      <h2>Karakter</h2>
+      <div class="row"><button data-act="open" class="grow primary">Buka karakter</button><button id="bonesBtn" hidden>Peta tulang</button></div>
+      <p id="modelInfo" class="hint">Belum ada karakter.</p>
+      <label id="recentRow" hidden>Terakhir dibuka <select id="recent"></select></label>
+    </section>
+    <section>
+      <h2>Ekspresi</h2>
+      <div id="emotions" class="chips" role="group" aria-label="Ekspresi"></div>
+      <p id="emotionHint" class="hint">Buka karakter untuk melihat ekspresinya.</p>
+    </section>
+    <section>
+      <h2>Gerakan</h2>
+      <div id="motionTiles" class="chips" role="group" aria-label="Gerakan"></div>
+      <div class="row"><button id="motionAdd" class="grow">Tambah gerakan</button><button id="motionStop" hidden>Hentikan</button></div>
+      <label class="check"><input type="checkbox" id="motionLoop"> Ulangi sampai dihentikan</label>
+      <label class="check"><input type="checkbox" id="motionHead"> Kepala tetap mengikuti saya</label>
+      <p class="hint">Avatar memainkan gerakan ini, lalu kembali mengikuti Anda. Berkas sendiri: VRMA, FBX (misalnya dari Mixamo), atau GLB.</p>
+    </section>
+    <section>
+      <h2>Properti</h2>
+      <div id="propTiles" class="tiles media" role="group" aria-label="Properti"></div>
+      <button id="propAdd">Tambah properti</button>
+      <p id="propHint" class="hint">Mikrofon, topi, kacamata, sayap, atau benda lain dalam GLB, FBX, atau ZIP. Klik untuk memakai atau melepas.</p>
+      <div id="propEdit" class="stack" hidden>
+        <div class="row"><b id="propName" class="grow"></b><button id="propDelete">Hapus</button></div>
+        <label>Tempat <select id="propPlace"></select></label>
+        <label class="range">Ukuran <input type="range" id="propSize" min="-2" max="2" step="0.02"></label>
+        <label class="range">Kiri dan kanan <input type="range" id="propX" min="-0.5" max="0.5" step="0.005"></label>
+        <label class="range">Bawah dan atas <input type="range" id="propY" min="-0.5" max="0.5" step="0.005"></label>
+        <label class="range">Belakang dan depan <input type="range" id="propZ" min="-0.5" max="0.5" step="0.005"></label>
+        <label class="range">Angguk <input type="range" id="propRX" min="-180" max="180" step="1"></label>
+        <label class="range">Putar <input type="range" id="propRY" min="-180" max="180" step="1"></label>
+        <label class="range">Miring <input type="range" id="propRZ" min="-180" max="180" step="1"></label>
+        <button id="propReset">Kembalikan letak awal</button>
+      </div>
+    </section>
+    <section>
+      <h2>Napas</h2>
+      <label class="check"><input type="checkbox" id="breath"> Bernapas otomatis</label>
+      <label class="range">Kecepatan napas <input type="range" id="breathRate" min="6" max="40" step="1"></label>
+      <label class="range">Kedalaman napas <input type="range" id="breathDepth" min="0.3" max="2.5" step="0.1"></label>
+    </section>
+    <section>
+      <h2>Rambut</h2>
+      <label class="check"><input type="checkbox" id="hairTouch"> Rambut bereaksi pada sentuhan</label>
+      <label class="range">Kelenturan rambut <input type="range" id="hairSoft" min="0.4" max="2.5" step="0.1"></label>
+      <p id="hairHint" class="hint">Tangan dan jari menyibak rambut saat menyentuhnya.</p>
+    </section>
+    <section>
+      <h2>Baju</h2>
+      <label class="check"><input type="checkbox" id="clothSway"> Rok, jubah, dan pita ikut berayun</label>
+      <label class="range">Kelenturan baju <input type="range" id="clothSoft" min="0.4" max="2.5" step="0.1"></label>
+      <p id="clothHint" class="hint">Berlaku untuk FBX dan GLB.</p>
+    </section>
+    <section>
+      <h2>Saat Anda pergi</h2>
+      <label>Sikap avatar <select id="idlePose"><option value="relax">Santai</option><option value="hips">Tangan di pinggang</option><option value="front">Tangan di depan</option><option value="off">Tetap diam</option></select></label>
+      <p class="hint">Dipakai ketika tidak ada orang di depan kamera. Avatar kembali mengikuti begitu Anda terlihat.</p>
+    </section>
+  </div>
+  <div id="pane-tracking" role="tabpanel" aria-labelledby="tab-tracking" hidden>
+    <section>
+      <h2>Kamera</h2>
+      <label>Perangkat <select id="camera"></select></label>
+      <p id="trackInfo" class="hint">Kamera belum aktif.</p>
+      <label class="check"><input type="checkbox" id="mirror"> Gerak seperti cermin</label>
+      <label class="check"><input type="checkbox" id="pip-on"> Tampilkan pratinjau kamera</label>
+      <label class="check"><input type="checkbox" id="faceZoom"> Tampilkan wajah dari dekat</label>
+      <label class="range">Ukuran pratinjau <input type="range" id="pipSize" min="200" max="560" step="20"></label>
+    </section>
+    <section>
+      <h2>Kalibrasi</h2>
+      <button id="guideBtn">Kalibrasi terpandu</button>
+      <p class="hint">Sekitar satu menit. Kepekaan kedip, mulut, senyum, dan alis disesuaikan dengan wajah Anda.</p>
+    </section>
+    <section>
+      <h2>Bagian yang dilacak</h2>
+      <label class="check"><input type="checkbox" id="pose"> Lacak badan dan lengan</label>
+      <label class="check"><input type="checkbox" id="hands"> Lacak jari tangan</label>
+      <label class="check"><input type="checkbox" id="legs"> Lacak pinggul, kaki, dan telapak</label>
+      <label class="check"><input type="checkbox" id="move"> Ikuti langkah dan lompatan</label>
+      <label class="check"><input type="checkbox" id="solid"> Cegah tangan menembus badan</label>
+      <label>Kualitas pelacakan badan <select id="poseModel"><option value="lite">Ringan</option><option value="full">Akurat</option></select></label>
+    </section>
+    <section>
+      <h2>Kehalusan</h2>
+      <label class="range">Kehalusan gerak <input type="range" id="smoothing" min="0" max="1" step="0.05"></label>
+      <label class="range">Peredam getaran <input type="range" id="steady" min="0" max="1" step="0.05"></label>
+      <label class="range">Tekukan jari <input type="range" id="fingerGain" min="0.6" max="1.6" step="0.05"></label>
+      <label class="range">Kekuatan gerak kepala <input type="range" id="headGain" min="0.5" max="1.6" step="0.05"></label>
+    </section>
+    <section>
+      <h2>Isyarat tangan</h2>
+      <label class="check"><input type="checkbox" id="gestures"> Isyarat tangan memicu aksi</label>
+      <div id="gestureList" class="stack" hidden></div>
+      <p class="hint">Angkat tangan di atas siku dan tahan isyaratnya sebentar. Turunkan dulu sebelum memicu lagi.</p>
+    </section>
+  </div>
+  <div id="pane-face" role="tabpanel" aria-labelledby="tab-face" hidden>
+    <section>
+      <h2>Mulut</h2>
+      <label>Gerak mulut dari <select id="mouthSource"><option value="camera">Kamera</option><option value="mic">Mikrofon</option><option value="both">Kamera dan mikrofon</option></select></label>
+      <label>Mikrofon <select id="mic"></select></label>
+      <label class="range">Bukaan mulut <input type="range" id="mouthGain" min="0.4" max="2.5" step="0.05"></label>
+    </section>
+    <section>
+      <h2>Mata dan alis</h2>
+      <label class="range">Kepekaan kedip <input type="range" id="blinkGain" min="0.5" max="2" step="0.05"></label>
+      <label class="check"><input type="checkbox" id="linkBlink"> Kedua mata berkedip bersamaan</label>
+      <label class="range">Gerak alis <input type="range" id="browGain" min="0" max="2" step="0.05"></label>
+    </section>
+    <section>
+      <h2>Senyum</h2>
+      <label class="range">Kekuatan senyum <input type="range" id="smileGain" min="0" max="2" step="0.05"></label>
+      <label class="check"><input type="checkbox" id="autoSmile"> Senyum memicu ekspresi senang</label>
+    </section>
+  </div>
+  <div id="pane-scene" role="tabpanel" aria-labelledby="tab-scene" hidden>
+    <section>
+      <h2>Mode Swap</h2>
+      <label class="check"><input type="checkbox" id="swap"> Ganti tubuh saya dengan avatar</label>
+      <div id="swapPanel" class="stack" hidden>
+        <label class="check"><input type="checkbox" id="swapStrict"> Privasi ketat: hanya latar tanpa orang</label>
+        <label class="check"><input type="checkbox" id="swapLight"> Cahaya mengikuti kamera</label>
+        <label class="check"><input type="checkbox" id="swapShadow"> Bayangan di lantai</label>
+        <label class="range">Ukuran avatar <input type="range" id="swapSize" min="0.6" max="1.6" step="0.02"></label>
+        <label class="range">Naik atau turun <input type="range" id="swapY" min="-0.2" max="0.2" step="0.01"></label>
+        <button id="swapCapture">Ambil latar kosong</button>
+      </div>
+      <p class="hint">Privasi ketat hanya menampilkan latar yang diambil saat Anda di luar bingkai, jadi wajah dan tubuh Anda tidak bisa ikut tampil. Tanpa privasi ketat, latar terisi sendiri dan mengikuti kamera yang bergeser, tetapi penghapusan tubuh bisa meleset.</p>
+    </section>
+    <section>
+      <h2>Adegan</h2>
+      <div id="sceneTiles" class="tiles media" role="group" aria-label="Adegan"></div>
+      <div id="sceneEdit" class="stack" hidden>
+        <label>Nama adegan <input type="text" id="sceneName" maxlength="24" autocomplete="off"></label>
+        <div class="row"><button id="sceneUpdate" class="grow">Perbarui</button><button id="sceneDelete">Hapus</button></div>
+      </div>
+      <button id="sceneSave">Simpan sebagai adegan baru</button>
+      <p class="hint">Adegan menyimpan karakter, latar, cahaya, ekspresi, properti, dan bidikan. Klik untuk berganti.</p>
+    </section>
+    <section>
+      <h2>Bidikan</h2>
+      <div class="segment" id="shots"><button data-shot="face">Wajah</button><button data-shot="half">Setengah</button><button data-shot="full">Seluruh</button></div>
+      <p class="hint">Seret panggung untuk memutar pandangan, gulir untuk zoom.</p>
+      <label class="check"><input type="checkbox" id="grid"> Garis bantu 3 × 3 (tombol G)</label>
+      <p class="hint">Hanya terlihat di aplikasi, tidak ikut ke foto, rekaman, atau kamera virtual.</p>
+    </section>
+    <section>
+      <h2>Latar</h2>
+      <label>Jenis <select id="bg"><option value="color">Warna</option><option value="green">Layar hijau</option><option value="transparent">Transparan</option><option value="image">Gambar atau video</option><option value="camera">Kamera</option></select></label>
+      <label id="bgColorRow">Warna latar <input type="color" id="bgColor"></label>
+      <div id="bgFileRow" class="stack" hidden>
+        <div id="bgTiles" class="tiles media" role="group" aria-label="Latar yang pernah diunggah"></div>
+        <button id="bgImageBtn">Unggah gambar atau video</button>
+        <p class="hint">Bisa juga diseret ke panggung. Video diputar berulang tanpa suara.</p>
+      </div>
+      <div id="bgCamRow" class="stack" hidden>
+        <label>Kamera latar <select id="bgCamera"></select></label>
+        <p id="bgCamHint" class="hint">Pilih webcam, atau kamera virtual seperti OBS Virtual Camera.</p>
+      </div>
+      <label class="check" id="bgMirrorRow" hidden><input type="checkbox" id="bgMirror"> Balik latar kiri ke kanan</label>
+    </section>
+    <section>
+      <h2>Cahaya</h2>
+      <label class="range">Terang <input type="range" id="light" min="0.2" max="2" step="0.05"></label>
+      <label class="range">Arah <input type="range" id="lightAngle" min="-90" max="90" step="5"></label>
+    </section>
+    <section>
+      <h2>Lampu virtual</h2>
+      <label class="check"><input type="checkbox" id="vlight"> Nyalakan lampu virtual (tombol L)</label>
+      <div id="vlPanel" class="stack" hidden>
+        <h3 id="vlMood">Suasana</h3>
+        <div id="vlTiles" class="tiles" role="group" aria-labelledby="vlMood"></div>
+        <select hidden id="vlPreset"><option value="studio">Studio</option><option value="neon">Neon</option><option value="sunset">Senja</option><option value="moon">Cahaya bulan</option><option value="concert">Panggung konser</option><option value="campfire">Api unggun</option><option value="storm">Badai petir</option><option value="pastel">Pastel</option><option value="custom">Buatan sendiri</option></select>
+        <div class="lamp"><span>Kiri</span><input type="color" id="vlLeftColor" aria-label="Warna lampu kiri"><input type="range" id="vlLeft" min="0" max="3" step="0.05" aria-label="Kekuatan lampu kiri"></div>
+        <div class="lamp"><span>Kanan</span><input type="color" id="vlRightColor" aria-label="Warna lampu kanan"><input type="range" id="vlRight" min="0" max="3" step="0.05" aria-label="Kekuatan lampu kanan"></div>
+        <div class="lamp"><span>Belakang</span><input type="color" id="vlBackColor" aria-label="Warna lampu belakang"><input type="range" id="vlBack" min="0" max="3" step="0.05" aria-label="Kekuatan lampu belakang"></div>
+        <label class="range">Cahaya dasar <input type="range" id="vlBase" min="0" max="1" step="0.05"></label>
+        <label>Efek <select id="vlEffect"><option value="none">Diam</option><option value="pulse">Berdenyut</option><option value="cycle">Berganti warna</option><option value="flicker">Nyala api</option><option value="storm">Petir</option><option value="sound">Ikuti suara</option><option value="screen">Ikuti warna layar</option></select></label>
+        <label class="range" id="vlSpeedRow">Kecepatan efek <input type="range" id="vlSpeed" min="0.25" max="3" step="0.05"></label>
+        <label class="check"><input type="checkbox" id="vlBg"> Latar ikut terkena cahaya</label>
+        <p id="vlHint" class="hint" hidden></p>
+      </div>
+    </section>
+  </div>
+  <div id="pane-output" role="tabpanel" aria-labelledby="tab-output" hidden>
+    <section>
+      <h2>Keluaran</h2>
+      <label>Resolusi <select id="resolution"><option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option><option value="720x1280">720 × 1280 (vertikal)</option><option value="1080x1920">1080 × 1920 (vertikal)</option></select></label>
+      <label>Kecepatan <select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+      <p id="vcamInfo" class="hint"></p>
+    </section>
+    <section>
+      <h2>Pintasan global</h2>
+      <label class="check"><input type="checkbox" id="globalKeys"> Aktif saat aplikasi lain di depan</label>
+      <button id="keysBtn">Atur tombol</button>
+      <p id="keysHint" class="hint"></p>
+    </section>
+  </div>
+  <div id="pane-look" role="tabpanel" aria-labelledby="tab-look" hidden>
+    <section>
+      <h2>Bahasa</h2>
+      <select id="lang" aria-label="Bahasa"></select>
+    </section>
+    <section>
+      <h2>Tema</h2>
+      <div id="themes" class="tiles" aria-label="Tema"></div>
+    </section>
+    <section>
+      <h2>Warna aksen</h2>
+      <div id="accents" class="swatches" aria-label="Warna aksen"></div>
+      <label class="own">Warna sendiri <input type="color" id="accentCustom"></label>
+    </section>
+    <section>
+      <h2>Font</h2>
+      <div id="fonts" class="tiles" aria-label="Font"></div>
+    </section>
+    <section>
+      <h2>Ukuran teks</h2>
+      <div id="sizes" class="segment" aria-label="Ukuran teks"></div>
+    </section>
+  </div>
 </aside>
 
 <footer>
-  <button id="camBtn">Nyalakan kamera</button>
-  <button id="calBtn" disabled title="Lihat lurus ke layar lalu klik (C)">Kalibrasi</button>
+  <button id="camBtn" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="t">Nyalakan kamera</span></button>
+  <button id="calBtn" disabled title="Lihat lurus ke layar lalu klik (C)"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg><span class="t">Kalibrasi</span></button>
   <span id="stats"></span>
-  <button id="photoBtn">Foto</button>
-  <button id="vcamBtn">Mulai kamera virtual</button>
-  <button id="recBtn" class="rec">Rekam</button>
+  <button id="photoBtn" aria-label="Foto" title="Ambil foto"><svg class="icon" aria-hidden="true"><use href="#i-photo"/></svg><span class="t">Foto</span></button>
+  <button id="vcamBtn"><svg class="icon" aria-hidden="true"><use href="#i-output"/></svg><span class="t">Mulai kamera virtual</span></button>
+  <button id="recBtn"><svg class="icon" aria-hidden="true"><use href="#i-rec"/></svg><span class="t">Rekam</span></button>
 </footer>
 
 <dialog id="bonesDlg">
@@ -103,19 +292,34 @@
 <dialog id="vroidDlg">
   <h2>Karakter dari VRoid Studio</h2>
   <div class="vroid"><img id="vroidThumb" alt="Gambar proyek VRoid" hidden>
-  <p>Berkas <b>.vroid</b> hanya menyimpan setelan karakter; bentuk badannya ada di VRoid Studio. Jadi yang dipakai di sini adalah hasil ekspor VRM-nya. Cukup sekali: setelah itu berkas .vroid ini langsung membuka VRM tersebut.</p></div>
+  <p data-h>Berkas <b>.vroid</b> hanya menyimpan setelan karakter; bentuk badannya ada di VRoid Studio. Jadi yang dipakai di sini adalah hasil ekspor VRM-nya. Cukup sekali: setelah itu berkas .vroid ini langsung membuka VRM tersebut.</p></div>
   <div id="vroidFound"><h3>Pilih VRM milik karakter ini</h3><div id="vroidList" class="options"></div></div>
   <h3>Belum pernah diekspor?</h3>
   <ol>
     <li>Buka proyek di VRoid Studio.</li>
-    <li>Klik ikon ekspor di kanan atas, lalu pilih <b>Export as VRM</b>.</li>
+    <li data-h>Klik ikon ekspor di kanan atas, lalu pilih <b>Export as VRM</b>.</li>
     <li>Simpan di folder yang sama, Documents, Downloads, atau Desktop. Karakter langsung dimuat di sini.</li>
   </ol>
   <div class="row end"><button id="vroidClose">Tutup</button><button id="vroidOpen" class="primary">Buka di VRoid Studio</button></div>
 </dialog>
+<dialog id="keysDlg">
+  <h2>Pintasan global</h2>
+  <p>Klik sebuah tombol, lalu tekan kombinasi baru dengan Ctrl atau Alt. Tombol F boleh sendiri. Backspace mengosongkan, Esc membatalkan.</p>
+  <div id="keysList"></div>
+  <div class="row end"><button id="keysReset">Kembalikan bawaan</button><button id="keysClose" class="primary">Selesai</button></div>
+</dialog>
+<dialog id="guideDlg">
+  <p id="guideStep" class="hint"></p>
+  <h2 id="guideTitle" aria-live="polite"></h2>
+  <p id="guideText"></p>
+  <div id="guideCam"><canvas id="guideView"></canvas></div>
+  <div id="guideBar" role="progressbar" aria-label="Kemajuan langkah ini"><i></i></div>
+  <ul id="guideDone" hidden></ul>
+  <div class="row end"><button id="guideCancel">Batal</button><button id="guideSkip">Lewati langkah ini</button><button id="guideAgain" hidden>Ulangi</button><button id="guideClose" class="primary" hidden>Selesai</button></div>
+</dialog>
 <dialog id="pickDlg">
-  <h2>Pilih karakter</h2>
-  <p><b id="pickName"></b> berisi beberapa karakter.</p>
+  <h2>Pilih berkas 3D</h2>
+  <p data-h><b id="pickName"></b> berisi beberapa berkas 3D.</p>
   <div id="pickList" class="options"></div>
   <div class="row end"><button id="pickClose">Batal</button></div>
 </dialog>
