@@ -10,6 +10,8 @@
 
 <p align="center"><img src="docs/preview.gif" alt="KiraKina" width="420"></p>
 
+**[Try the web version](https://kazadarojat.github.io/kirakina/)** (Edge or Chrome, camera processed on your device; no virtual camera).
+
 ![KiraKina](docs/screenshot.png)
 
 *Mira, a VRoid Studio character. The motion in these images is simulated, not recorded from a webcam.*

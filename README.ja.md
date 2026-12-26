@@ -10,6 +10,8 @@
 
 <p align="center"><img src="docs/preview.gif" alt="KiraKina" width="420"></p>
 
+**[Web版を試す](https://kazadarojat.github.io/kirakina/)**（Edge または Chrome。カメラ映像は端末内で処理。仮想カメラは非対応）。
+
 ![KiraKina](docs/screenshot.png)
 
 *VRoid Studioで作成したキャラクター「Mira」。画像の動きはシミュレーションによるもので、ウェブカメラで収録したものではありません。*

@@ -83,9 +83,11 @@ export class ScreenColors {
   async start(sourceId) {
     this.stop();
     const run = (this.run = {});
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 320, maxHeight: 180, maxFrameRate: 10 } },
-    });
+    const stream = await (sourceId
+      ? navigator.mediaDevices.getUserMedia({
+        audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 320, maxHeight: 180, maxFrameRate: 10 } },
+      })
+      : navigator.mediaDevices.getDisplayMedia({ audio: false, video: { width: 320, frameRate: 10 } })); // versi web
     if (this.run !== run) { stream.getTracks().forEach((t) => t.stop()); return; } // dimatikan saat menunggu
     this.stream = stream;
     this.video = Object.assign(document.createElement('video'), { srcObject: stream, muted: true });

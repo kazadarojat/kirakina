@@ -10,6 +10,8 @@
 
 <p align="center"><img src="docs/preview.gif" alt="KiraKina" width="420"></p>
 
+**[Coba versi web](https://kazadarojat.github.io/kirakina/)** (Edge atau Chrome, gambar kamera diproses di perangkat Anda; tanpa kamera virtual).
+
 ![KiraKina](docs/screenshot.png)
 
 *Mira, karakter dari VRoid Studio. Gerakan pada gambar ini adalah simulasi, bukan rekaman dari webcam.*

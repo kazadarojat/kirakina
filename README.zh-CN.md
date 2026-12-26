@@ -10,6 +10,8 @@
 
 <p align="center"><img src="docs/preview.gif" alt="KiraKina" width="420"></p>
 
+**[试用网页版](https://kazadarojat.github.io/kirakina/)**（Edge 或 Chrome，摄像头画面在本机处理；不支持虚拟摄像头）。
+
 ![KiraKina](docs/screenshot.png)
 
 *Mira，使用 VRoid Studio 制作的角色。图中的动作为模拟生成，并非摄像头实录。*

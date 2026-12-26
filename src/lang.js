@@ -359,6 +359,11 @@ export const WORDS = {
   'Keluar dari bingkai kamera. {0}': ['Step out of the camera picture. {0}', 'カメラの外に出てください。{0}', '请走出摄像头画面。{0}'],
   'Latar kosong disimpan. Silakan kembali.': ['Empty background saved. You can come back.', '背景を保存しました。戻ってください。', '空背景已保存，可以回来了。'],
 
+  // Versi web
+  'Browser menolak akses kamera. Izinkan lewat ikon di bilah alamat.': ['The browser blocked the camera. Allow it from the icon in the address bar.', 'ブラウザがカメラを拒否しました。アドレスバーのアイコンから許可してください。', '浏览器拒绝访问摄像头。请点击地址栏中的图标允许。'],
+  'Rekaman diunduh.': ['Recording downloaded.', '録画をダウンロードしました。', '录像已下载。'],
+  'Foto diunduh.': ['Photo downloaded.', '写真をダウンロードしました。', '照片已下载。'],
+
   // Pintasan
   'Pintasan global': ['Global shortcuts', 'グローバルショートカット', '全局快捷键'],
   'Aktif saat aplikasi lain di depan': ['Work while another app is in front', '他のアプリの使用中も有効', '其他应用在前台时也有效'],

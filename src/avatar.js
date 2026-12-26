@@ -470,8 +470,8 @@ export class AvatarLoader {
     this.manager = new THREE.LoadingManager();
     this.manager.addHandler(/\.tga$/i, new TGALoader(this.manager));
     this.gltf = new GLTFLoader(this.manager)
-      .setDRACOLoader(new DRACOLoader(this.manager).setDecoderPath('app://kina/draco/'))
-      .setKTX2Loader(new KTX2Loader(this.manager).setTranscoderPath('app://kina/basis/').detectSupport(renderer))
+      .setDRACOLoader(new DRACOLoader(this.manager).setDecoderPath(new URL('draco/', document.baseURI).href))
+      .setKTX2Loader(new KTX2Loader(this.manager).setTranscoderPath(new URL('basis/', document.baseURI).href).detectSupport(renderer))
       .setMeshoptDecoder(MeshoptDecoder)
       .register((parser) => new VRMLoaderPlugin(parser));
   }

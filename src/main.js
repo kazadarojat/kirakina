@@ -180,7 +180,7 @@ async function openBackdrop() {
     paintBackground();
   } catch (e) {
     console.warn('Latar:', e);
-    const why = { NotReadableError: tr`Kamera latar sedang dipakai aplikasi lain.`, NotAllowedError: tr`Windows menolak akses kamera.`, OverconstrainedError: tr`Kamera latar tidak ditemukan.`, NotFoundError: tr`Kamera latar tidak ditemukan.` };
+    const why = { NotReadableError: tr`Kamera latar sedang dipakai aplikasi lain.`, NotAllowedError: kina.web ? tr`Browser menolak akses kamera. Izinkan lewat ikon di bilah alamat.` : tr`Windows menolak akses kamera.`, OverconstrainedError: tr`Kamera latar tidak ditemukan.`, NotFoundError: tr`Kamera latar tidak ditemukan.` };
     if (file && /ENOENT/.test(String(e))) { S.bgFiles = S.bgFiles.filter((b) => b.path !== file); save(); }
     toast(cam ? why[e.name] ?? tr`Kamera latar tidak bisa dibuka: ${clean(e)}` : /ENOENT/.test(String(e)) ? tr`Berkas latar sudah tidak ada di tempatnya.` : tr`Berkas latar tidak bisa dibuka. Coba gambar PNG/JPG, atau video MP4 (H.264) atau WebM.`, { error: true });
     if (file) { S.bgImage = ''; save(); }
@@ -1029,7 +1029,7 @@ async function startCamera() {
   try {
     const id = $('camera').value;
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId: id ? { exact: id } : undefined, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      video: { deviceId: id ? { exact: id } : undefined, facingMode: id ? undefined : 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     });
     tracker.stream = stream;
     tracker.wanted = true;
@@ -1054,7 +1054,7 @@ async function startCamera() {
     await listDevices();
   } catch (e) {
     stopCamera();
-    const why = { NotFoundError: tr`Kamera tidak ditemukan.`, NotReadableError: tr`Kamera sedang dipakai aplikasi lain.`, NotAllowedError: tr`Windows menolak akses kamera. Izinkan di Settings, Privacy & security, Camera.` };
+    const why = { NotFoundError: tr`Kamera tidak ditemukan.`, NotReadableError: tr`Kamera sedang dipakai aplikasi lain.`, NotAllowedError: kina.web ? tr`Browser menolak akses kamera. Izinkan lewat ikon di bilah alamat.` : tr`Windows menolak akses kamera. Izinkan di Settings, Privacy & security, Camera.` };
     toast(why[e.name] ?? tr`Kamera tidak bisa dibuka: ${e.message}`, { error: true });
   } finally { $('camBtn').disabled = false; }
 }
@@ -1600,7 +1600,8 @@ async function startRecording() {
       setLabel('recBtn', tr`Rekam`);
       updateOutputUi();
       applyMouthSource();
-      toast(tr`Rekaman disimpan di folder Videos.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
+      if (kina.web) toast(tr`Rekaman diunduh.`);
+      else toast(tr`Rekaman disimpan di folder Videos.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
     };
     r.start(1000);
     Object.assign(rec, { active: true, recorder: r, track, last: 0, started: performance.now() });
@@ -1621,7 +1622,8 @@ function takePhoto() {
   canvas.toBlob(async (blob) => {
     try {
       const file = await kina.saveImage(new Uint8Array(await blob.arrayBuffer()));
-      toast(tr`Foto disimpan di folder Pictures.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
+      if (kina.web) toast(tr`Foto diunduh.`);
+      else toast(tr`Foto disimpan di folder Pictures.`, { action: { label: tr`Tampilkan`, run: () => kina.reveal(file) } });
     } catch (e) { toast(tr`Foto gagal disimpan: ${clean(e)}`, { error: true }); }
   }, 'image/png');
 }

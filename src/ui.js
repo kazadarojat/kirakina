@@ -138,7 +138,9 @@ export function initUi(S, save) {
   let current = null;
   /** Letakkan sorotan di belakang tab yang aktif; CSS yang menggesernya. */
   const mark = () => {
-    $('tabMark').style.translate = `0 ${current.offsetTop}px`;
+    const row = getComputedStyle($('tabs')).flexDirection === 'row'; // HP tegak: tab berjajar
+    $('tabMark').style.translate = `${row ? current.offsetLeft : 0}px ${current.offsetTop}px`;
+    $('tabMark').style.width = row ? `${current.offsetWidth}px` : '';
     $('tabMark').style.height = `${current.offsetHeight}px`;
   };
   const slide = (pane, from) => {

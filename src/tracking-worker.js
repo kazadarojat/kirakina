@@ -3,7 +3,7 @@ import { FaceLandmarker, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks
 import { StableCrop, faceTarget, handTarget, pixelsPerMeter } from './crops.js';
 import { faceShare, median, skinShare } from './skin.js';
 
-const BASE = 'app://kina/';
+const BASE = new URL('./', self.location.href).href; // app://kina/ di desktop, alamat situs di web
 const fileset = {
   wasmLoaderPath: `${BASE}wasm/vision_wasm_internal.js`,
   wasmBinaryPath: `${BASE}wasm/vision_wasm_internal.wasm`,
