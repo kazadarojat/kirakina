@@ -6,9 +6,9 @@ html.web body { height: 100dvh; }
 @media (max-width: 820px) and (orientation: portrait) {
   html.web body { grid-template: minmax(0, 52dvh) auto auto minmax(0, 1fr) / minmax(0, 1fr); }
   html.web #stage { grid-area: 1 / 1; padding: .4rem; }
-  html.web footer { grid-area: 2 / 1; padding: .5rem; justify-content: center; flex-wrap: nowrap; gap: .3rem; }
+  html.web footer { grid-area: 2 / 1; padding: .5rem; justify-content: center; gap: .3rem; }
   html.web footer button { padding-inline: .6rem; white-space: nowrap; }
-  html.web #stats { display: none; }
+  html.web #stats { order: 1; flex: 1 0 100%; font-size: .8em; } /* angka kecepatan di baris sendiri */
   html.web #tabs { grid-area: 3 / 1; width: auto; flex-direction: row; justify-content: space-around; padding: .3rem; border-left: 0; border-bottom: 1px solid var(--line); overflow: auto hidden; }
   html.web #tabs button { flex: 1 0 auto; min-width: 3.6rem; }
   html.web #tabs button:last-child { margin-top: 0; }
@@ -27,7 +27,8 @@ html.web body { height: 100dvh; }
   html.web body { grid-template-columns: minmax(0, 1fr) 17rem auto; }
   html.web #stage { padding: .4rem; }
   html.web footer { padding: .4rem; }
-  html.web #stats, html.web footer .t { display: none; }
+  html.web footer .t { display: none; }
+  html.web #stats { order: 1; flex: 1 0 100%; font-size: .75em; }
   html.web #tabs { width: 4.4rem; padding: .3rem; }
   html.web #tabs button { padding: .3rem .1rem; }
   html.web #tabMark { left: .3rem; right: .3rem; }
