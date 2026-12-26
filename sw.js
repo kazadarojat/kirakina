@@ -1,5 +1,5 @@
 /* Supaya bisa dipasang di layar utama dan dibuka tanpa internet. Model dan WASM besar diambil sekali per versi. */
-const CACHE = 'kirakina-my3pwtar';
+const CACHE = 'kirakina-my3s1sn5';
 const BIG = /\/(models|wasm|draco|basis)\//;
 
 self.addEventListener('install', () => self.skipWaiting());
